@@ -1,0 +1,33 @@
+# B-Graphic Studio — Gestion d'impression numérique grand format
+
+Logiciel Windows (Python / Tkinter) : facturation automatique, commandes, stock,
+niveaux d'accès (Directeur / Secrétariat / Production), WhatsApp, clôture de journée.
+
+## Compiler avec GitHub (automatique)
+1. Créez un dépôt GitHub et envoyez-y **tout le contenu de ce dossier** (y compris `.github/`).
+2. À chaque `push` sur `main`/`master`, GitHub Actions compile automatiquement.
+3. Onglet **Actions** → dernier run → **Artifacts** : `BGraphicStudio_Setup.exe`
+   (installateur avec icône Bureau) et `BGraphicStudio_portable.zip`.
+
+## Première utilisation
+1. Installez, lancez, onglet **Directeur** : `tyros.petros@gmail.com` ou `ekoue07@gmail.com`.
+   À la 1re connexion le logiciel demande de créer le mot de passe (haché, enregistré
+   dans la base sur l'ordinateur). Faites-le dès l'installation.
+2. Étape 1 (obligatoire) : stock initial + prix par m² / par sheet.
+3. Étape 2 (obligatoire) : génération des codes (S.... secrétariat, P.... production, 3 max chacun).
+
+## Plusieurs ordinateurs (production + secrétariat)
+La base est un fichier `bgraphic.db`. Placez-la dans un dossier partagé du réseau local
+et, sur CHAQUE PC, utilisez le bouton « Changer le dossier de données » de l'écran de
+connexion pour choisir ce même dossier. Les notifications arrivent en ~3 secondes.
+
+## WhatsApp
+WhatsApp n'accepte pas de pièce jointe par lien : la facture PNG est copiée dans le
+presse-papiers, la discussion s'ouvre, l'image est collée (Ctrl+V automatique,
+désactivable dans Paramètres avancés → Options) ; il reste à appuyer sur Entrée.
+
+## Structure
+- `main.py` — point d'entrée
+- `app/services.py` — règles métier ; `app/db.py` — base SQLite
+- `app/invoice.py` — facture PNG (modèle A5) ; `app/whatsapp.py` — envoi
+- `app/ui/` — écrans ; `installer/setup.iss` — installateur ; `assets/` — logo et icône

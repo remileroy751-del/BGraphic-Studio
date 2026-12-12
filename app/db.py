@@ -1,0 +1,189 @@
+"""Accès à la base SQLite (locale ou dans un dossier réseau partagé)."""
+import contextlib
+import sqlite3
+from datetime import datetime, timezone
+
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL CHECK (role IN ('admin','secretary','production')),
+    name TEXT NOT NULL,
+    email TEXT UNIQUE,
+    code TEXT UNIQUE,
+    pw_salt TEXT,
+    pw_hash TEXT,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    access_allowed INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    machine TEXT,
+    login_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    logout_at TEXT,
+    force_logout INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS materials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('roll','sheet')),
+    stock REAL NOT NULL DEFAULT 0,
+    price REAL NOT NULL DEFAULT 0,
+    roll_width REAL NOT NULL DEFAULT 1.6,
+    configured INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_no TEXT NOT NULL UNIQUE,
+    client_name TEXT NOT NULL,
+    client_phone TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','in_production','done')),
+    day TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by_id INTEGER NOT NULL,
+    created_by_name TEXT NOT NULL,
+    started_at TEXT, started_by_name TEXT,
+    done_at TEXT, done_by_name TEXT,
+    total INTEGER NOT NULL DEFAULT 0,
+    stock_deducted INTEGER NOT NULL DEFAULT 0,
+    client_notified INTEGER NOT NULL DEFAULT 0,
+    client_notified_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_orders_day ON orders(day);
+
+CREATE TABLE IF NOT EXISTS order_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    designation TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    width REAL, height REAL,
+    unit_price INTEGER NOT NULL,
+    line_total INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_role TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    order_id INTEGER,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_reads (
+    notification_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (notification_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS day_closures (
+    day TEXT PRIMARY KEY,
+    closed_at TEXT NOT NULL,
+    closed_by_name TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    orders_count INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    user_name TEXT,
+    action TEXT NOT NULL,
+    detail TEXT
+);
+"""
+
+MATERIALS_DEFAULT = [
+    ("Bâche", "roll"), ("Vinyle", "roll"), ("Papier photo", "roll"),
+    ("Canvas", "roll"), ("One way", "roll"), ("Transparent", "roll"),
+    ("Backlit", "roll"), ("PVC roll up", "roll"),
+    ("DTF film A4", "sheet"), ("DTF film A3", "sheet"), ("DTF film A2", "sheet"),
+    ("DTF UV film A4", "sheet"), ("DTF UV film A3", "sheet"),
+    ("DTF UV film A2", "sheet"),
+]
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def ts(dt: datetime = None) -> str:
+    return (dt or now_utc()).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(config.db_path(), timeout=20, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=20000")
+    return conn
+
+
+@contextlib.contextmanager
+def tx(immediate: bool = True):
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+        yield conn
+        conn.execute("COMMIT")
+    except BaseException:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def fetchall(sql: str, args=()) -> list:
+    conn = connect()
+    try:
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+    finally:
+        conn.close()
+
+
+def fetchone(sql: str, args=()):
+    conn = connect()
+    try:
+        row = conn.execute(sql, args).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def execute(sql: str, args=()) -> int:
+    with tx() as c:
+        return c.execute(sql, args).lastrowid
+
+
+def init_db() -> None:
+    conn = connect()
+    try:
+        conn.executescript(SCHEMA)
+        now = ts()
+        for email in config.ADMIN_EMAILS:
+            name = email.split("@")[0].replace(".", " ").title()
+            conn.execute(
+                "INSERT OR IGNORE INTO users(role,name,email,created_at) "
+                "VALUES('admin',?,?,?)", (name, email.lower(), now))
+        for name, kind in MATERIALS_DEFAULT:
+            conn.execute(
+                "INSERT OR IGNORE INTO materials(name,kind) VALUES(?,?)",
+                (name, kind))
+    finally:
+        conn.close()

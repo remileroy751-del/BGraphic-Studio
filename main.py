@@ -1,0 +1,75 @@
+"""B-Graphic Studio — logiciel de gestion d'impression numérique grand format."""
+import tkinter as tk
+from tkinter import messagebox
+
+from app import config, db, services
+from app.ui import theme
+from app.ui.login import LoginFrame
+from app.ui.main_window import MainFrame
+from app.ui.wizard import WizardFrame
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(f"{config.APP_NAME} — Gestion {config.APP_VERSION}")
+        self.geometry("1240x780")
+        self.minsize(1050, 680)
+        try:
+            self.iconbitmap(config.resource_path("assets/icon.ico"))
+        except Exception:
+            pass
+        theme.apply_theme(self)
+        self.frame = None
+        self.user = None
+        self.session_id = None
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        try:
+            db.init_db()
+        except Exception as exc:
+            messagebox.showerror(
+                "Base de données",
+                f"Impossible d'ouvrir la base de données :\n{exc}\n\n"
+                "Vous pouvez choisir un autre dossier depuis l'écran de connexion.")
+        self.show_login()
+
+    def _swap(self, frame):
+        if self.frame is not None:
+            self.frame.destroy()
+        self.frame = frame
+        self.frame.pack(fill="both", expand=True)
+
+    def show_login(self, message=None):
+        self._swap(LoginFrame(self, self, message))
+
+    def on_login(self, user):
+        self.user = user
+        self.session_id = services.start_session(user)
+        if user["role"] == "admin" and not services.setup_done():
+            self._swap(WizardFrame(self, self, user))
+        else:
+            self.show_main()
+
+    def show_main(self):
+        self._swap(MainFrame(self, self, self.user, self.session_id))
+
+    def logout(self, message=None):
+        if self.session_id:
+            try:
+                services.end_session(self.session_id)
+            except Exception:
+                pass
+        self.user, self.session_id = None, None
+        self.show_login(message)
+
+    def on_close(self):
+        if self.session_id:
+            try:
+                services.end_session(self.session_id)
+            except Exception:
+                pass
+        self.destroy()
+
+
+if __name__ == "__main__":
+    App().mainloop()
