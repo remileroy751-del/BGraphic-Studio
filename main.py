@@ -16,7 +16,7 @@ class App(tk.Tk):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         w, h = min(1320, sw - 30), min(820, sh - 80)
         self.geometry(f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 2 - 20, 0)}")
-        self.minsize(1100, 660)
+        self.minsize(1180, 660)
         try:
             self.iconbitmap(config.resource_path("assets/icon.ico"))
         except Exception:

@@ -1,7 +1,7 @@
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .. import config, services
+from .. import config, db, services
 from . import theme
 
 
@@ -41,6 +41,23 @@ class FieldsDialog(tk.Toplevel):
 
 def ask_fields(parent, title, intro, fields, ok_text="Valider"):
     return FieldsDialog(parent, title, intro, fields, ok_text).result
+
+
+def choose_data_folder(widget) -> None:
+    """Choisit le dossier (partagé en réseau) qui contient la base de données."""
+    path = filedialog.askdirectory(
+        title="Dossier partagé contenant la base de données (identique sur tous les PC)")
+    if not path:
+        return
+    config.set_option("data_dir", path)
+    try:
+        db.init_db()
+    except Exception as exc:
+        messagebox.showerror("Erreur", f"Dossier inutilisable : {exc}")
+        return
+    messagebox.showinfo("Dossier modifié",
+                        "Le logiciel utilisera désormais ce dossier.\n"
+                        "Fermez puis rouvrez le logiciel pour appliquer partout.")
 
 
 # ====================================================== Utilisateurs & accès
@@ -94,7 +111,7 @@ class UsersPanel(ttk.Frame):
         self.actions = tk.Frame(self, bg=theme.CARD, highlightbackground=theme.BORDER,
                                 highlightthickness=1, padx=14, pady=10)
         self.sel_lbl = tk.Label(self.actions, bg=theme.CARD, fg=theme.DARK,
-                                font=("Segoe UI Black", 12))
+                                font=("Segoe UI Semibold", 12))
         self.sel_lbl.pack(side="left", padx=(0, 16))
         self.btn_copy = ttk.Button(self.actions, text="Copier le code", command=self.copy_code)
         self.btn_copy.pack(side="left", padx=4)
@@ -234,7 +251,7 @@ class StockPanel(ttk.Frame):
 
         self.actions = tk.Frame(self, bg=theme.CARD, highlightbackground=theme.BORDER,
                                 highlightthickness=1, padx=14, pady=10)
-        self.sel_lbl = tk.Label(self.actions, bg=theme.CARD, font=("Segoe UI Black", 12))
+        self.sel_lbl = tk.Label(self.actions, bg=theme.CARD, font=("Segoe UI Semibold", 12))
         self.sel_lbl.pack(side="left", padx=(0, 16))
         ttk.Button(self.actions, text="💲 Modifier le prix unitaire", style="Blue.TButton",
                    command=self.edit_price).pack(side="left", padx=4)
@@ -388,7 +405,9 @@ class OptionsPanel(ttk.Frame):
                    command=self.change_pw).pack(anchor="w")
         ttk.Label(self, text="Données", style="H2.TLabel").pack(anchor="w", pady=(24, 0))
         ttk.Label(self, text="Dossier de la base de données : " + config.data_dir(),
-                  style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
+                  style="Muted.TLabel").pack(anchor="w", pady=(2, 8))
+        ttk.Button(self, text="📁 Changer le dossier de données (réseau)…",
+                   command=lambda: choose_data_folder(self)).pack(anchor="w")
 
     def change_pw(self):
         old = simpledialog.askstring("Mot de passe", "Mot de passe actuel :", show="•", parent=self)

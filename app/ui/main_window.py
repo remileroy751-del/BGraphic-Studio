@@ -5,7 +5,9 @@ from .. import config, services
 from . import theme
 from .admin_tab import AdminTab
 from .dashboard import DashboardPage
+from .expenses_page import ExpensesPage
 from .orders_page import OrdersPage
+from .reports_page import ReportsPage
 
 ROLE_LABEL = {"admin": "Directeur", "secretary": "Secrétariat", "production": "Production"}
 
@@ -37,7 +39,9 @@ class MainFrame(ttk.Frame):
 
         self.nav = {}
         entries = [("dashboard", "📊   Tableau de Bord"),
-                   ("orders", "🧾   Factures / Commandes")]
+                   ("orders", "🧾   Factures / Commandes"),
+                   ("expenses", "💸   Dépenses"),
+                   ("reports", "📄   Rapports PDF")]
         if self.role == "admin":
             entries.append(("admin", "⚙   Options avancées"))
         for key, text in entries:
@@ -53,9 +57,9 @@ class MainFrame(ttk.Frame):
         card = tk.Frame(bottom, bg=theme.SIDEBAR_ACTIVE, padx=12, pady=10)
         card.pack(side="bottom", fill="x")
         tk.Label(card, text=user["name"], bg=theme.SIDEBAR_ACTIVE, fg="white",
-                 font=("Segoe UI Black", 13), anchor="w").pack(fill="x")
+                 font=("Segoe UI Semibold", 13), anchor="w").pack(fill="x")
         tk.Label(card, text="● " + ROLE_LABEL[self.role], bg=theme.SIDEBAR_ACTIVE,
-                 fg=theme.YELLOW, font=("Segoe UI Black", 10), anchor="w").pack(fill="x")
+                 fg=theme.YELLOW, font=("Segoe UI Semibold", 10), anchor="w").pack(fill="x")
         if self.role in ("secretary", "admin"):
             ttk.Button(bottom, text="🔒  Clôturer la journée", style="Accent.TButton",
                        command=self.close_day).pack(side="bottom", fill="x", pady=(0, 10))
@@ -70,6 +74,8 @@ class MainFrame(ttk.Frame):
         self.pages = {
             "dashboard": DashboardPage(self.area, user),
             "orders": OrdersPage(self.area, app, user, on_change=self.refresh_all),
+            "expenses": ExpensesPage(self.area, user),
+            "reports": ReportsPage(self.area, app, user),
         }
         if self.role == "admin":
             self.pages["admin"] = AdminTab(self.area, user)
@@ -97,6 +103,7 @@ class MainFrame(ttk.Frame):
     def refresh_all(self):
         self.pages["dashboard"].refresh()
         self.pages["orders"].refresh()
+        self.pages["expenses"].refresh()
         self.check_closure()
 
     # ------------------------------------------------------------ rafraîchissement

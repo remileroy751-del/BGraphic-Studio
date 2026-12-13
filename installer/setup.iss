@@ -1,6 +1,6 @@
 ; Script Inno Setup — installateur Windows de B-Graphic Studio
 #define MyAppName "B-Graphic Studio"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppExe "BGraphicStudio.exe"
 
 [Setup]

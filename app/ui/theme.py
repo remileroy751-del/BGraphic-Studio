@@ -26,12 +26,12 @@ YELLOW = "#FFD400"
 MUTED = "#6B7280"
 
 # ---- polices bien grasses et lisibles
-F_BASE = ("Segoe UI Semibold", 11)
-F_BOLD = ("Segoe UI", 11, "bold")
+F_BASE = ("Segoe UI", 11)
+F_BOLD = ("Segoe UI Semibold", 11)
 F_TITLE = ("Segoe UI Black", 24)
 F_H2 = ("Segoe UI Black", 14)
-F_NAV = ("Segoe UI Black", 12)
-F_NUM = ("Segoe UI Black", 28)
+F_NAV = ("Segoe UI Semibold", 12)
+F_NUM = ("Segoe UI Semibold", 17)
 
 _images = {}
 
@@ -50,7 +50,7 @@ def apply_theme(root: tk.Tk) -> None:
     st.configure("Title.TLabel", font=F_TITLE, background=BG)
     st.configure("H2.TLabel", font=F_H2, background=BG)
     st.configure("Big.TLabel", font=F_NUM, background=CARD, foreground=RED)
-    st.configure("Muted.TLabel", foreground=MUTED, font=("Segoe UI Semibold", 10))
+    st.configure("Muted.TLabel", foreground=MUTED, font=("Segoe UI", 10))
     st.configure("Alert.TLabel", background="#FDECEA", foreground=RED_DARK,
                  font=F_BOLD, padding=10)
     st.configure("TLabelframe", background=BG, bordercolor=BORDER)
@@ -71,7 +71,7 @@ def apply_theme(root: tk.Tk) -> None:
                                ("Green", GREEN, "#167B3A"), ("Orange", ORANGE, "#C97200"),
                                ("Dark", DARK, "#33343A"), ("Magenta", MAGENTA, "#B8005F")):
         st.configure(f"{name}.TButton", background=color, foreground="white",
-                     font=("Segoe UI Black", 10), padding=(18, 11), borderwidth=0)
+                     font=("Segoe UI Semibold", 10), padding=(18, 11), borderwidth=0)
         st.map(f"{name}.TButton",
                background=[("disabled", "#C7CBD4"), ("active", hover)],
                foreground=[("disabled", "#F3F4F6")])
@@ -79,7 +79,7 @@ def apply_theme(root: tk.Tk) -> None:
                  fieldbackground=CARD, bordercolor=BORDER, borderwidth=1)
     st.map("Treeview", background=[("selected", "#FBD9D5")],
            foreground=[("selected", DARK)])
-    st.configure("Treeview.Heading", font=("Segoe UI Black", 10), background=DARK,
+    st.configure("Treeview.Heading", font=("Segoe UI Semibold", 10), background=DARK,
                  foreground="white", padding=(8, 9), relief="flat")
     st.map("Treeview.Heading", background=[("active", "#2C2D33")])
 
@@ -124,7 +124,7 @@ def toast(root: tk.Misc, message: str, color: str = DARK, ms: int = 9000) -> Non
     win.attributes("-topmost", True)
     win.configure(bg=color)
     tk.Frame(win, bg=YELLOW, height=4).pack(fill="x")
-    tk.Label(win, text=message, bg=color, fg="white", font=("Segoe UI Black", 11),
+    tk.Label(win, text=message, bg=color, fg="white", font=("Segoe UI Semibold", 11),
              justify="left", wraplength=400, padx=20, pady=16).pack()
     win.update_idletasks()
     x = root.winfo_rootx() + root.winfo_width() - win.winfo_width() - 24
@@ -156,21 +156,24 @@ class Stripe(tk.Canvas):
 
 
 class StatCard(tk.Frame):
-    """Carte chiffre-clé : bandeau de couleur, icône, titre, grand nombre."""
+    """Carte chiffre-clé : bandeau de couleur, titre, chiffre (couleur au choix)."""
 
-    def __init__(self, parent, title: str, icon: str, color: str):
+    def __init__(self, parent, title: str, icon: str, color: str, value_color: str = None,
+                 compact: bool = False):
         super().__init__(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
-        tk.Frame(self, bg=color, height=7).pack(fill="x")
-        body = tk.Frame(self, bg=CARD, padx=18, pady=12)
+        tk.Frame(self, bg=color, height=6).pack(fill="x")
+        body = tk.Frame(self, bg=CARD, padx=12 if compact else 18, pady=10)
         body.pack(fill="both", expand=True)
         head = tk.Frame(body, bg=CARD)
         head.pack(fill="x")
-        tk.Label(head, text=icon, bg=CARD, fg=color, font=("Segoe UI Emoji", 18)).pack(side="left")
-        tk.Label(head, text=title, bg=CARD, fg="#444", font=("Segoe UI Black", 11)).pack(
-            side="left", padx=8)
-        self.value = tk.Label(body, text="0", bg=CARD, fg=color, font=F_NUM, anchor="w")
+        tk.Label(head, text=icon, bg=CARD, fg=color,
+                 font=("Segoe UI Emoji", 13 if compact else 18)).pack(side="left")
+        tk.Label(head, text=title, bg=CARD, fg="#444",
+                 font=("Segoe UI Semibold", 10 if compact else 11)).pack(side="left", padx=6)
+        self.value = tk.Label(body, text="0", bg=CARD, fg=value_color or color,
+                              font=("Segoe UI Semibold", 17 if compact else 24), anchor="w")
         self.value.pack(fill="x", pady=(6, 0))
-        self.sub = tk.Label(body, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 10),
+        self.sub = tk.Label(body, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9),
                             anchor="w")
         self.sub.pack(fill="x")
 
@@ -219,7 +222,7 @@ class PillTabs(ttk.Frame):
         self.current = None
 
     def add(self, name: str, frame: tk.Misc):
-        lbl = tk.Label(self.bar, text=name, font=("Segoe UI Black", 11), padx=18, pady=9,
+        lbl = tk.Label(self.bar, text=name, font=("Segoe UI Semibold", 11), padx=18, pady=9,
                        cursor="hand2", bg=CARD, fg=DARK, highlightbackground=BORDER,
                        highlightthickness=1)
         lbl.pack(side="left", padx=(0, 8))
@@ -251,6 +254,6 @@ def page_header(parent, title: str, subtitle: str = ""):
     tk.Label(head, text=title, bg=BG, fg=DARK, font=F_TITLE).pack(anchor="w")
     if subtitle:
         tk.Label(head, text=subtitle, bg=BG, fg=MUTED,
-                 font=("Segoe UI Semibold", 11)).pack(anchor="w")
+                 font=("Segoe UI", 11)).pack(anchor="w")
     Stripe(head, height=5, bg=BG).pack(fill="x", pady=(8, 10))
     return head

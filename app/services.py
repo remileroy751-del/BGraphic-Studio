@@ -39,6 +39,23 @@ def fmt_local(ts_str, with_seconds=True) -> str:
     return to_local(ts_str).strftime(fmt)
 
 
+def parse_fr_date(text: str) -> str:
+    """« jj/mm/aaaa » -> « aaaa-mm-jj »."""
+    try:
+        return datetime.strptime((text or "").strip().replace("-", "/").replace(".", "/"),
+                                 "%d/%m/%Y").strftime("%Y-%m-%d")
+    except ValueError:
+        raise ServiceError("Date invalide : utilisez le format jj/mm/aaaa (ex : 13/12/2026).")
+
+
+def fmt_fr_day(day: str) -> str:
+    return datetime.strptime(day, "%Y-%m-%d").strftime("%d/%m/%Y")
+
+
+def day_offset(days: int) -> str:
+    return (db.now_utc() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
 def money(n) -> str:
     return f"{int(round(n or 0)):,}".replace(",", " ")
 
@@ -482,7 +499,8 @@ def orders_signature() -> tuple:
         "SELECT COUNT(*) c, COALESCE(MAX(id),0) m, "
         "COALESCE(SUM(CASE status WHEN 'new' THEN 1 WHEN 'in_production' THEN 10 "
         "ELSE 100 END),0) s, COALESCE(SUM(client_notified),0) n FROM orders")
-    return (r["c"], r["m"], r["s"], r["n"])
+    e = db.fetchone("SELECT COUNT(*) AS c, COALESCE(MAX(id),0) AS m FROM expenses")
+    return (r["c"], r["m"], r["s"], r["n"], e["c"], e["m"])
 
 
 def start_production(user, order_id: int) -> None:
@@ -559,12 +577,15 @@ def revenue(day_from: str, day_to: str) -> dict:
 
 
 def period_stats(day_from: str, day_to: str) -> dict:
-    """CA, commandes, clients distincts servis (par n° WhatsApp) et commandes terminées."""
+    """CA, commandes, clients distincts, commandes terminées et dépenses de la période."""
     r = db.fetchone(
         "SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS orders, "
         "COUNT(DISTINCT client_phone) AS clients, "
         "COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),0) AS done "
         "FROM orders WHERE day BETWEEN ? AND ?", (day_from, day_to))
+    e = db.fetchone("SELECT COALESCE(SUM(amount),0) AS total, COUNT(*) AS n "
+                    "FROM expenses WHERE day BETWEEN ? AND ?", (day_from, day_to))
+    r["expenses"], r["expenses_count"] = e["total"], e["n"]
     return r
 
 
@@ -579,6 +600,96 @@ def daily_totals(day_from: str, day_to: str) -> list:
         "LEFT JOIN day_closures d ON d.day=o.day "
         "WHERE o.day BETWEEN ? AND ? GROUP BY o.day ORDER BY o.day DESC",
         (day_from, day_to))
+
+
+# ---------------------------------------------------------------- dépenses
+STAFF_HISTORY_DAYS = 7
+
+
+def min_day_for(user) -> str:
+    """Date la plus ancienne autorisée : 7 jours en arrière pour le secrétariat/production."""
+    return "0000-01-01" if user["role"] == "admin" else day_offset(-STAFF_HISTORY_DAYS)
+
+
+def add_expense(user, day: str, designation: str, amount: int) -> int:
+    designation = (designation or "").strip()
+    if len(designation) < 2:
+        raise ServiceError("Saisissez la désignation de la dépense.")
+    if amount is None or amount <= 0:
+        raise ServiceError("Le montant doit être supérieur à 0.")
+    if day > today_day():
+        raise ServiceError("La date de la dépense ne peut pas être dans le futur.")
+    if day < min_day_for(user):
+        raise ServiceError("Vous ne pouvez pas saisir une dépense de plus de "
+                           f"{STAFF_HISTORY_DAYS} jours en arrière.")
+    if user["role"] != "admin" and is_day_closed(day):
+        raise ServiceError("Cette journée est clôturée : seul le directeur peut y ajouter "
+                           "une dépense.")
+    eid = db.execute("INSERT INTO expenses(day,designation,amount,created_at,created_by_id,"
+                     "created_by_name) VALUES(?,?,?,?,?,?)",
+                     (day, designation, int(amount), db.ts(), user["id"], user["name"]))
+    log_action(user, "EXPENSE_ADDED", f"{designation} {amount}")
+    return eid
+
+
+def list_expenses(day_from: str, day_to: str, employee: str = None) -> list:
+    sql = "SELECT * FROM expenses WHERE day BETWEEN ? AND ?"
+    args = [day_from, day_to]
+    if employee:
+        sql += " AND created_by_name=?"
+        args.append(employee)
+    return db.fetchall(sql + " ORDER BY day, id", args)
+
+
+# ---------------------------------------------------------- données de rapports
+def validate_period(user, day_from: str, day_to: str) -> None:
+    if day_from > day_to:
+        raise ServiceError("La date de début doit précéder la date de fin.")
+    if day_to > today_day():
+        raise ServiceError("La date de fin ne peut pas être dans le futur.")
+    if day_from < min_day_for(user):
+        raise ServiceError("Vos rapports sont limités aux "
+                           f"{STAFF_HISTORY_DAYS} derniers jours (à partir du "
+                           f"{fmt_fr_day(min_day_for(user))}).")
+
+
+def query_orders(day_from, day_to, status=None, employee=None, client=None) -> list:
+    sql = "SELECT * FROM orders WHERE day BETWEEN ? AND ?"
+    args = [day_from, day_to]
+    if status:
+        sql += " AND status=?"
+        args.append(status)
+    if employee:
+        sql += " AND created_by_name=?"
+        args.append(employee)
+    if client and client.strip():
+        sql += " AND (client_name LIKE ? OR client_phone LIKE ?)"
+        args += [f"%{client.strip()}%"] * 2
+    return db.fetchall(sql + " ORDER BY created_at, id", args)
+
+
+def employee_names() -> list:
+    rows = db.fetchall("SELECT created_by_name AS n FROM orders UNION "
+                       "SELECT created_by_name FROM expenses UNION "
+                       "SELECT name FROM users WHERE revoked=0")
+    return sorted({r["n"] for r in rows if r["n"]})
+
+
+def daily_summary(day_from: str, day_to: str) -> list:
+    orders = {r["day"]: r for r in db.fetchall(
+        "SELECT day, COUNT(*) AS n, COUNT(DISTINCT client_phone) AS clients, "
+        "COALESCE(SUM(total),0) AS total FROM orders WHERE day BETWEEN ? AND ? "
+        "GROUP BY day", (day_from, day_to))}
+    exps = {r["day"]: r["total"] for r in db.fetchall(
+        "SELECT day, COALESCE(SUM(amount),0) AS total FROM expenses "
+        "WHERE day BETWEEN ? AND ? GROUP BY day", (day_from, day_to))}
+    out = []
+    for day in sorted(set(orders) | set(exps)):
+        o = orders.get(day, {"n": 0, "clients": 0, "total": 0})
+        out.append({"day": day, "orders": o["n"], "clients": o["clients"],
+                    "revenue": o["total"], "expenses": exps.get(day, 0),
+                    "balance": o["total"] - exps.get(day, 0)})
+    return out
 
 
 # ---------------------------------------------------------------- clôture

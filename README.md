@@ -19,7 +19,7 @@ niveaux d'accès (Directeur / Secrétariat / Production), WhatsApp, clôture de 
 ## Plusieurs ordinateurs (production + secrétariat)
 La base est un fichier `bgraphic.db`. Placez-la dans un dossier partagé du réseau local
 et, sur CHAQUE PC, utilisez le bouton « Changer le dossier de données » de l'écran de
-connexion pour choisir ce même dossier. Les notifications arrivent en ~3 secondes.
+connexion (raccourci discret Ctrl+Maj+D) ou, pour le directeur, Options avancées → Options. Les notifications arrivent en ~3 secondes.
 
 ## WhatsApp (WhatsApp Desktop obligatoire)
 « Envoyer au client » : la facture PNG est copiée, **WhatsApp Desktop** s'ouvre sur la
@@ -32,6 +32,9 @@ Installez WhatsApp Desktop (Microsoft Store) et connectez-le au téléphone de l
 - **Factures / Commandes** : liste des commandes ; production et directeur : « Nouvelle commande ».
 - **Options avancées** (directeur) : utilisateurs et codes (initialiser / verrouiller / révoquer),
   stock et tarifs (modifier le prix unitaire, entrée en stock), statistiques.
+- **Dépenses** (tous) : « Nouvelle dépense » (date, désignation, montant), tracées par nom.
+- **Rapports PDF** (tous) : tri par période / statut / employé / client puis export PDF ;
+  directeur sans limite, secrétariat et production limités à 7 jours en arrière.
 - Un support dont le stock est à 0 (ou sans prix) ne peut pas être facturé.
 
 ## Structure

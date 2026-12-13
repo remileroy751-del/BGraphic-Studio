@@ -102,6 +102,17 @@ CREATE TABLE IF NOT EXISTS stock_movements (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL,
+    designation TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by_id INTEGER NOT NULL,
+    created_by_name TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_expenses_day ON expenses(day);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT

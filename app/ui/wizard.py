@@ -50,7 +50,7 @@ class WizardFrame(ttk.Frame):
             if kind == "roll":
                 heads.append("Largeur rouleau (m)")
             for c, h in enumerate(heads):
-                ttk.Label(box, text=h, font=("Segoe UI", 9, "bold")).grid(
+                ttk.Label(box, text=h, font=("Segoe UI Semibold", 9)).grid(
                     row=0, column=c, padx=4, pady=(0, 6), sticky="w")
             r = 1
             for m in mats:
