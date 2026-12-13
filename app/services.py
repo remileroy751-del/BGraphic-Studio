@@ -188,33 +188,88 @@ def list_materials() -> list:
 
 
 def save_initial_stock(admin, rows: list) -> None:
-    """rows : [{id, stock, price, roll_width}] — tout est obligatoire."""
+    """rows : [{id, stock, price, roll_width}].
+    Un stock non saisi vaut 0 : le support ne pourra pas être facturé tant qu'une
+    entrée en stock n'a pas été faite (Options avancées)."""
     mats = {m["id"]: m for m in list_materials()}
     with db.tx() as c:
         for r in rows:
             m = mats[r["id"]]
-            if r["stock"] < 0:
-                raise ServiceError(f"Stock négatif pour « {m['name']} ».")
-            if r["price"] <= 0:
-                raise ServiceError(f"Indiquez le prix de facturation de « {m['name']} ».")
-            if m["kind"] == "roll" and r["roll_width"] <= 0:
-                raise ServiceError(f"Indiquez la largeur du rouleau « {m['name']} ».")
+            stock, price = r.get("stock") or 0, r.get("price") or 0
+            if stock < 0 or price < 0:
+                raise ServiceError(f"Valeur négative pour « {m['name']} ».")
+            if stock > 0 and price <= 0:
+                raise ServiceError(f"Indiquez le prix de facturation de « {m['name']} » "
+                                   "(ou laissez le stock vide).")
+            width = r.get("roll_width") or 0
+            if m["kind"] == "roll" and width <= 0:
+                width = 1.6
             c.execute("UPDATE materials SET stock=?, price=?, roll_width=?, configured=1 "
-                      "WHERE id=?", (r["stock"], r["price"],
-                                     r["roll_width"] if m["kind"] == "roll" else 1, r["id"]))
+                      "WHERE id=?", (stock, price, width if m["kind"] == "roll" else 1,
+                                     r["id"]))
+            if stock > 0:
+                c.execute("INSERT INTO stock_movements(material_id,qty,kind,note,user_name,"
+                          "created_at) VALUES(?,?,?,?,?,?)",
+                          (r["id"], stock, "initial", "Stock initial", admin["name"], db.ts()))
     set_setting("stock_configured", "1")
     log_action(admin, "STOCK_INIT")
 
 
-def update_material(admin, material_id, price, stock, roll_width):
+def update_price(admin, material_id: int, price: float, roll_width=None) -> None:
+    if admin["role"] != "admin":
+        raise ServiceError("Seul le directeur peut modifier les prix.")
     if price <= 0:
-        raise ServiceError("Le prix doit être supérieur à 0.")
-    if stock < 0:
-        raise ServiceError("Le stock ne peut pas être négatif.")
-    db.execute("UPDATE materials SET price=?, stock=?, "
-               "roll_width=CASE WHEN kind='roll' THEN ? ELSE roll_width END WHERE id=?",
-               (price, stock, roll_width, material_id))
-    log_action(admin, "MATERIAL_UPDATE", f"id={material_id} price={price} stock={stock}")
+        raise ServiceError("Le prix unitaire doit être supérieur à 0.")
+    with db.tx() as c:
+        c.execute("UPDATE materials SET price=? WHERE id=?", (price, material_id))
+        if roll_width:
+            if roll_width <= 0:
+                raise ServiceError("Largeur de rouleau invalide.")
+            c.execute("UPDATE materials SET roll_width=? WHERE id=? AND kind='roll'",
+                      (roll_width, material_id))
+    log_action(admin, "PRICE_UPDATE", f"id={material_id} price={price}")
+
+
+def add_stock(admin, material_id: int, qty: float, note: str = "") -> None:
+    """Entrée en stock (mètres de rouleau ou nombre de sheets)."""
+    if admin["role"] != "admin":
+        raise ServiceError("Seul le directeur peut faire une entrée en stock.")
+    if qty <= 0:
+        raise ServiceError("La quantité doit être supérieure à 0.")
+    with db.tx() as c:
+        c.execute("UPDATE materials SET stock = stock + ?, configured=1 WHERE id=?",
+                  (qty, material_id))
+        c.execute("INSERT INTO stock_movements(material_id,qty,kind,note,user_name,"
+                  "created_at) VALUES(?,?,?,?,?,?)",
+                  (material_id, qty, "entry", (note or "").strip(), admin["name"], db.ts()))
+    log_action(admin, "STOCK_ENTRY", f"id={material_id} qty={qty}")
+
+
+def list_movements(material_id: int, limit: int = 8) -> list:
+    return db.fetchall("SELECT * FROM stock_movements WHERE material_id=? "
+                       "ORDER BY id DESC LIMIT ?", (material_id, limit))
+
+
+def consumption(material: dict, qty, width, height) -> float:
+    """Stock consommé : mètres de rouleau (surface ÷ largeur du rouleau) ou sheets."""
+    if material["kind"] == "roll":
+        return (width or 0) * (height or 0) * qty / (material["roll_width"] or 1)
+    return qty
+
+
+def materials_available() -> list:
+    """Matières avec le stock réellement disponible (stock − commandes non terminées)."""
+    mats = list_materials()
+    rows = db.fetchall(
+        "SELECT l.material_id AS mid, SUM(CASE WHEN m.kind='roll' "
+        "THEN l.width*l.height*l.qty/NULLIF(m.roll_width,0) ELSE l.qty END) AS r "
+        "FROM order_lines l JOIN orders o ON o.id=l.order_id "
+        "JOIN materials m ON m.id=l.material_id WHERE o.status!='done' "
+        "GROUP BY l.material_id")
+    reserved = {r["mid"]: r["r"] or 0 for r in rows}
+    for m in mats:
+        m["available"] = m["stock"] - reserved.get(m["id"], 0)
+    return mats
 
 
 def finish_setup(admin) -> None:
@@ -276,11 +331,36 @@ def revoke_code(admin, user_id: int) -> None:
         raise ServiceError("Seul le directeur peut révoquer un code.")
     now = db.ts()
     with db.tx() as c:
-        c.execute("UPDATE users SET revoked=1, access_allowed=0 WHERE id=? AND role!='admin'",
+        c.execute("UPDATE users SET revoked=1, access_allowed=0, code=NULL "
+                  "WHERE id=? AND role!='admin'",
                   (user_id,))
         c.execute("UPDATE sessions SET force_logout=1, logout_at=? "
                   "WHERE user_id=? AND logout_at IS NULL", (now, user_id))
     log_action(admin, "CODE_REVOKED", f"user_id={user_id}")
+
+
+def reset_code(admin, user_id: int) -> str:
+    """Génère un nouveau code pour l'utilisateur (l'ancien devient invalide)."""
+    if admin["role"] != "admin":
+        raise ServiceError("Seul le directeur peut initialiser un code.")
+    now = db.ts()
+    with db.tx() as c:
+        u = c.execute("SELECT * FROM users WHERE id=? AND revoked=0 AND role!='admin'",
+                      (user_id,)).fetchone()
+        if not u:
+            raise ServiceError("Utilisateur introuvable.")
+        while True:
+            rest = [secrets.choice(_LETTERS + _DIGITS) for _ in range(4)]
+            if not any(ch in _DIGITS for ch in rest):
+                continue
+            code = _PREFIX[u["role"]] + "".join(rest)
+            if not c.execute("SELECT 1 FROM users WHERE code=?", (code,)).fetchone():
+                break
+        c.execute("UPDATE users SET code=? WHERE id=?", (code, user_id))
+        c.execute("UPDATE sessions SET force_logout=1, logout_at=? "
+                  "WHERE user_id=? AND logout_at IS NULL", (now, user_id))
+    log_action(admin, "CODE_RESET", f"user_id={user_id}")
+    return code
 
 
 # ---------------------------------------------------------------- phone
@@ -318,27 +398,40 @@ def compute_line(material: dict, qty: int, width, height) -> dict:
 def create_order(user, client_name: str, phone: str, lines: list) -> int:
     """lines : [{material_id, note, qty, width, height}]"""
     if user["role"] not in ("production", "admin"):
-        raise ServiceError("Seule la production peut saisir une commande.")
+        raise ServiceError("Seuls la production et le directeur peuvent saisir une commande.")
     client_name = (client_name or "").strip()
     if len(client_name) < 2:
         raise ServiceError("Saisissez le nom du client.")
     phone = normalize_phone(phone)
     if not lines:
         raise ServiceError("Ajoutez au moins une ligne à la commande.")
-    mats = {m["id"]: m for m in list_materials()}
+    mats = {m["id"]: m for m in materials_available()}
     now = db.now_utc()
     day = now.strftime("%Y-%m-%d")
     with db.tx() as c:
         if c.execute("SELECT 1 FROM day_closures WHERE day=?", (day,)).fetchone():
             raise ServiceError("La journée est clôturée : aucune nouvelle commande "
                                "ne peut être saisie avant demain (00h GMT).")
-        computed = []
+        computed, need = [], {}
         for ln in lines:
             m = mats[ln["material_id"]]
+            if m["price"] <= 0:
+                raise ServiceError(f"Le prix de « {m['name']} » n'est pas défini "
+                                   "(Options avancées → Stock et tarifs).")
             cl = compute_line(m, ln["qty"], ln.get("width"), ln.get("height"))
             note = (ln.get("note") or "").strip()
             cl["designation"] = cl["label"] + (f" - {note}" if note else "")
             computed.append(cl)
+            need[m["id"]] = need.get(m["id"], 0) + consumption(
+                m, ln["qty"], ln.get("width"), ln.get("height"))
+        for mid, n in need.items():
+            m = mats[mid]
+            if m["available"] <= 1e-9:
+                raise ServiceError(f"« {m['name']} » : stock épuisé. Faites d'abord une "
+                                   "entrée en stock avant de le facturer.")
+            if n > m["available"] + 1e-9:
+                raise ServiceError(f"Stock insuffisant pour « {m['name']} » : disponible "
+                                   f"{m['available']:.2f}, nécessaire {n:.2f}.")
         total = sum(x["line_total"] for x in computed)
         n = c.execute(
             "SELECT COALESCE(MAX(CAST(substr(invoice_no,6) AS INTEGER)),0)+1 "
@@ -463,6 +556,20 @@ def revenue(day_from: str, day_to: str) -> dict:
     r = db.fetchone("SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS n "
                     "FROM orders WHERE day BETWEEN ? AND ?", (day_from, day_to))
     return {"total": r["total"], "count": r["n"]}
+
+
+def period_stats(day_from: str, day_to: str) -> dict:
+    """CA, commandes, clients distincts servis (par n° WhatsApp) et commandes terminées."""
+    r = db.fetchone(
+        "SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS orders, "
+        "COUNT(DISTINCT client_phone) AS clients, "
+        "COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),0) AS done "
+        "FROM orders WHERE day BETWEEN ? AND ?", (day_from, day_to))
+    return r
+
+
+def day_stats(day: str) -> dict:
+    return period_stats(day, day)
 
 
 def daily_totals(day_from: str, day_to: str) -> list:

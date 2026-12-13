@@ -10,7 +10,7 @@ class WizardFrame(ttk.Frame):
     """Configuration obligatoire à la prise en main : stock initial puis codes d'accès."""
 
     def __init__(self, parent, app, admin):
-        super().__init__(parent, padding=20)
+        super().__init__(parent, padding=26)
         self.app, self.admin = app, admin
         self.body = None
         if services.stock_configured():
@@ -33,7 +33,9 @@ class WizardFrame(ttk.Frame):
                     "Saisissez le stock de départ de chaque matière première et son prix "
                     "de facturation. Supports en rouleau : stock en mètres, prix par m². "
                     "Supports en sheet : stock en feuilles, prix par sheet. "
-                    "Tous les champs sont obligatoires.")
+                    "Si vous laissez le stock d'un support vide, il vaut 0 : il ne pourra "
+                    "pas être facturé tant qu'une entrée en stock n'aura pas été faite "
+                    "(Options avancées).")
         self.entries = {}
         mats = services.list_materials()
         wrap = ttk.Frame(self.body)
@@ -77,16 +79,20 @@ class WizardFrame(ttk.Frame):
         ttk.Button(self.body, text="Enregistrer et passer à l'étape 2  ➜",
                    style="Accent.TButton", command=self.save_stock).pack(anchor="e")
 
+    @staticmethod
+    def _num(entry, default=0.0):
+        txt = entry.get().strip()
+        return default if txt == "" else theme.parse_float(txt)
+
     def save_stock(self):
         rows = []
         for mid, (m, st, pr, rw) in self.entries.items():
             try:
-                rows.append({"id": mid, "stock": theme.parse_float(st.get()),
-                             "price": theme.parse_float(pr.get()),
-                             "roll_width": theme.parse_float(rw.get()) if rw else 1.0})
+                rows.append({"id": mid, "stock": self._num(st), "price": self._num(pr),
+                             "roll_width": self._num(rw, 1.6) if rw else 1.0})
             except ValueError:
-                messagebox.showwarning("Champ obligatoire",
-                                       f"Complétez correctement la ligne « {m['name']} ».")
+                messagebox.showwarning("Valeur invalide",
+                                       f"Vérifiez les nombres de la ligne « {m['name']} ».")
                 return
         try:
             services.save_initial_stock(self.admin, rows)

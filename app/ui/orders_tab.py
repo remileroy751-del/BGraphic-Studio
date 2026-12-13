@@ -13,13 +13,13 @@ SCOPES = (("Aujourd'hui", "today"), ("Hier", "yesterday"),
 
 class OrdersTab(ttk.Frame):
     def __init__(self, parent, app, user, on_change=None):
-        super().__init__(parent, padding=12)
+        super().__init__(parent)
         self.app, self.user, self.on_change = app, user, on_change
         role = user["role"]
 
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(0, 8))
-        ttk.Label(bar, text="Commandes", style="Title.TLabel").pack(side="left")
+        ttk.Label(bar, text="Factures et commandes d'impression", style="H2.TLabel").pack(side="left")
         self.scope = ttk.Combobox(bar, state="readonly", width=26,
                                   values=[s[0] for s in SCOPES])
         self.scope.current(0)

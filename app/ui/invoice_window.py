@@ -42,7 +42,7 @@ class InvoiceWindow(tk.Toplevel):
         ttk.Label(right, text=info, justify="left").pack(anchor="w", pady=12)
         ttk.Button(right, text="🖨  Imprimer", style="Dark.TButton",
                    command=self.print_it).pack(fill="x", pady=6)
-        ttk.Button(right, text="📲  Envoyer au client\n(WhatsApp, facture en PNG)",
+        ttk.Button(right, text="📲  Envoyer au client\n(WhatsApp Desktop, facture en PNG)",
                    style="Green.TButton", command=self.send_it).pack(fill="x", pady=6)
         ttk.Button(right, text="Fermer", command=self.destroy).pack(
             side="bottom", fill="x")
@@ -55,9 +55,13 @@ class InvoiceWindow(tk.Toplevel):
             messagebox.showerror("Impression", str(e), parent=self)
 
     def send_it(self):
+        self.config(cursor="watch")
+        self.update_idletasks()
         try:
             msg = whatsapp.send_invoice(self.order["client_phone"], self.path)
         except services.ServiceError as e:
+            self.config(cursor="")
             messagebox.showerror("WhatsApp", str(e), parent=self)
             return
-        messagebox.showinfo("WhatsApp", msg, parent=self)
+        self.config(cursor="")
+        theme.toast(self.master, msg, theme.GREEN, 12000)

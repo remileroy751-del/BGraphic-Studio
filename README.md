@@ -13,7 +13,7 @@ niveaux d'accès (Directeur / Secrétariat / Production), WhatsApp, clôture de 
 1. Installez, lancez, onglet **Directeur** : `tyros.petros@gmail.com` ou `ekoue07@gmail.com`.
    À la 1re connexion le logiciel demande de créer le mot de passe (haché, enregistré
    dans la base sur l'ordinateur). Faites-le dès l'installation.
-2. Étape 1 (obligatoire) : stock initial + prix par m² / par sheet.
+2. Étape 1 : stock initial + prix par m² / par sheet (un stock vide = 0, support non facturable jusqu'à une entrée en stock).
 3. Étape 2 (obligatoire) : génération des codes (S.... secrétariat, P.... production, 3 max chacun).
 
 ## Plusieurs ordinateurs (production + secrétariat)
@@ -21,10 +21,18 @@ La base est un fichier `bgraphic.db`. Placez-la dans un dossier partagé du rés
 et, sur CHAQUE PC, utilisez le bouton « Changer le dossier de données » de l'écran de
 connexion pour choisir ce même dossier. Les notifications arrivent en ~3 secondes.
 
-## WhatsApp
-WhatsApp n'accepte pas de pièce jointe par lien : la facture PNG est copiée dans le
-presse-papiers, la discussion s'ouvre, l'image est collée (Ctrl+V automatique,
-désactivable dans Paramètres avancés → Options) ; il reste à appuyer sur Entrée.
+## WhatsApp (WhatsApp Desktop obligatoire)
+« Envoyer au client » : la facture PNG est copiée, **WhatsApp Desktop** s'ouvre sur la
+discussion du client, la fenêtre est mise au premier plan et la facture est collée
+automatiquement (Ctrl+V). Elle est prête à l'envoi : appuyez sur Entrée.
+Installez WhatsApp Desktop (Microsoft Store) et connectez-le au téléphone de l'entreprise.
+
+## Navigation (menu à gauche)
+- **Tableau de Bord** (par défaut) : CA et clients servis, aujourd'hui et hier.
+- **Factures / Commandes** : liste des commandes ; production et directeur : « Nouvelle commande ».
+- **Options avancées** (directeur) : utilisateurs et codes (initialiser / verrouiller / révoquer),
+  stock et tarifs (modifier le prix unitaire, entrée en stock), statistiques.
+- Un support dont le stock est à 0 (ou sans prix) ne peut pas être facturé.
 
 ## Structure
 - `main.py` — point d'entrée

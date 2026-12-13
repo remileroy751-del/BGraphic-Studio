@@ -13,8 +13,10 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"{config.APP_NAME} — Gestion {config.APP_VERSION}")
-        self.geometry("1240x780")
-        self.minsize(1050, 680)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = min(1320, sw - 30), min(820, sh - 80)
+        self.geometry(f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 2 - 20, 0)}")
+        self.minsize(1100, 660)
         try:
             self.iconbitmap(config.resource_path("assets/icon.ico"))
         except Exception:

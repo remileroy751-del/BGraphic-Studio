@@ -92,6 +92,16 @@ CREATE TABLE IF NOT EXISTS day_closures (
     orders_count INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS stock_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    qty REAL NOT NULL,
+    kind TEXT NOT NULL,
+    note TEXT,
+    user_name TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT

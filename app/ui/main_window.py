@@ -4,14 +4,15 @@ from tkinter import messagebox, ttk
 from .. import config, services
 from . import theme
 from .admin_tab import AdminTab
-from .order_form import OrderForm
-from .orders_tab import OrdersTab
-from .settings_tab import SettingsTab
+from .dashboard import DashboardPage
+from .orders_page import OrdersPage
 
 ROLE_LABEL = {"admin": "Directeur", "secretary": "Secrétariat", "production": "Production"}
 
 
 class MainFrame(ttk.Frame):
+    """Fenêtre principale : menu à gauche (Tableau de Bord / Factures-Commandes / Options avancées)."""
+
     def __init__(self, parent, app, user, session_id):
         super().__init__(parent)
         self.app, self.user, self.session_id = app, user, session_id
@@ -20,38 +21,60 @@ class MainFrame(ttk.Frame):
         self._last_sig = None
         self._warned_closure = set()
         self._tick = 0
+        self.current = None
 
-        # ---- barre supérieure
-        top = tk.Frame(self, bg="white", padx=12, pady=6)
-        top.pack(fill="x")
-        self.logo = theme.logo_image(150)
-        tk.Label(top, image=self.logo, bg="white").pack(side="left")
-        tk.Label(top, text=f"{ROLE_LABEL[self.role]} — {user['name']}", bg="white",
-                 font=("Segoe UI", 12, "bold")).pack(side="left", padx=20)
-        ttk.Button(top, text="Déconnexion", command=lambda: app.logout()).pack(side="right")
-        self.close_btn = None
-        if self.role in ("secretary", "admin"):
-            self.close_btn = ttk.Button(top, text="🔒 Clôturer la journée",
-                                        style="Dark.TButton", command=self.close_day)
-            self.close_btn.pack(side="right", padx=8)
-        self.banner = ttk.Label(self, style="Alert.TLabel")
+        # ============================ menu latéral gauche
+        side = tk.Frame(self, bg=theme.SIDEBAR, width=268)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        logo_card = tk.Frame(side, bg="white")
+        logo_card.pack(fill="x")
+        self.logo = theme.logo_image(236)
+        tk.Label(logo_card, image=self.logo, bg="white").pack(padx=10, pady=(14, 10))
+        theme.Stripe(side, height=6, bg=theme.SIDEBAR).pack(fill="x")
+        tk.Label(side, text="MENU", bg=theme.SIDEBAR, fg="#7C8190",
+                 font=("Segoe UI Black", 9), anchor="w").pack(fill="x", padx=22, pady=(18, 6))
 
-        # ---- onglets selon le niveau d'accès
-        self.nb = ttk.Notebook(self)
-        self.nb.pack(fill="both", expand=True, padx=8, pady=8)
-        self.form = self.orders = self.settings = self.admin_tab = None
-        if self.role == "production":
-            self.form = OrderForm(self.nb, app, user, on_saved=self.refresh_orders)
-            self.nb.add(self.form, text="Nouvelle commande")
-        self.orders = OrdersTab(self.nb, app, user, on_change=self.refresh_orders)
-        self.nb.add(self.orders, text="Commandes")
+        self.nav = {}
+        entries = [("dashboard", "📊   Tableau de Bord"),
+                   ("orders", "🧾   Factures / Commandes")]
         if self.role == "admin":
-            self.admin_tab = AdminTab(self.nb, user)
-            self.nb.add(self.admin_tab, text="Paramètres avancés")
-        else:
-            self.settings = SettingsTab(self.nb, user)
-            self.nb.add(self.settings, text="Paramètres")
+            entries.append(("admin", "⚙   Options avancées"))
+        for key, text in entries:
+            b = theme.NavButton(side, text, lambda k=key: self.show(k))
+            b.pack(fill="x", pady=1)
+            self.nav[key] = b
 
+        # bas du menu : clôture, utilisateur, déconnexion
+        bottom = tk.Frame(side, bg=theme.SIDEBAR)
+        bottom.pack(side="bottom", fill="x", padx=16, pady=16)
+        ttk.Button(bottom, text="⏻  Déconnexion", command=lambda: app.logout()).pack(
+            side="bottom", fill="x", pady=(10, 0))
+        card = tk.Frame(bottom, bg=theme.SIDEBAR_ACTIVE, padx=12, pady=10)
+        card.pack(side="bottom", fill="x")
+        tk.Label(card, text=user["name"], bg=theme.SIDEBAR_ACTIVE, fg="white",
+                 font=("Segoe UI Black", 13), anchor="w").pack(fill="x")
+        tk.Label(card, text="● " + ROLE_LABEL[self.role], bg=theme.SIDEBAR_ACTIVE,
+                 fg=theme.YELLOW, font=("Segoe UI Black", 10), anchor="w").pack(fill="x")
+        if self.role in ("secretary", "admin"):
+            ttk.Button(bottom, text="🔒  Clôturer la journée", style="Accent.TButton",
+                       command=self.close_day).pack(side="bottom", fill="x", pady=(0, 10))
+
+        # ============================ zone de contenu
+        content = tk.Frame(self, bg=theme.BG)
+        content.pack(side="left", fill="both", expand=True)
+        self.banner = ttk.Label(content, style="Alert.TLabel")
+        self.area = ttk.Frame(content)
+        self.area.pack(fill="both", expand=True)
+
+        self.pages = {
+            "dashboard": DashboardPage(self.area, user),
+            "orders": OrdersPage(self.area, app, user, on_change=self.refresh_all),
+        }
+        if self.role == "admin":
+            self.pages["admin"] = AdminTab(self.area, user)
+
+        self.show("dashboard")                  # tableau de bord par défaut
         self.check_closure()
         self._after = self.after(config.POLL_SECONDS * 1000, self.poll)
 
@@ -60,15 +83,23 @@ class MainFrame(ttk.Frame):
             self.after_cancel(self._after)
         super().destroy()
 
-    # ------------------------------------------------------------ rafraîchissement
-    def refresh_orders(self):
-        self.orders.refresh()
-        if self.settings:
-            self.settings.refresh()
-        if self.form:
-            self.form.refresh()
+    # ------------------------------------------------------------- navigation
+    def show(self, key: str):
+        if self.current:
+            self.pages[self.current].pack_forget()
+        self.current = key
+        self.pages[key].pack(fill="both", expand=True)
+        for k, b in self.nav.items():
+            b.set_active(k == key)
+        if hasattr(self.pages[key], "refresh"):
+            self.pages[key].refresh()
+
+    def refresh_all(self):
+        self.pages["dashboard"].refresh()
+        self.pages["orders"].refresh()
         self.check_closure()
 
+    # ------------------------------------------------------------ rafraîchissement
     def poll(self):
         self._after = None
         try:
@@ -85,15 +116,17 @@ class MainFrame(ttk.Frame):
             sig = services.orders_signature()
             if sig != self._last_sig:
                 self._last_sig = sig
-                self.refresh_orders()
+                self.refresh_all()
             self._tick += 1
-            if self.admin_tab and self._tick % 2 == 0:
-                self.admin_tab.refresh_visible()
+            if self.current == "admin" and self._tick % 2 == 0:
+                self.pages["admin"].refresh()
             if self._tick % 10 == 0:
                 self.check_closure()
+                if self.current == "dashboard":
+                    self.pages["dashboard"].refresh()
         except Exception as exc:           # base momentanément inaccessible, etc.
             self.banner.config(text=f"Connexion à la base de données : {exc}")
-            self.banner.pack(fill="x", after=self.winfo_children()[0])
+            self.banner.pack(fill="x", before=self.area)
         self._after = self.after(config.POLL_SECONDS * 1000, self.poll)
 
     # ------------------------------------------------------------------ clôture
@@ -103,7 +136,7 @@ class MainFrame(ttk.Frame):
             self.banner.config(text=f"⏰ Il est temps de clôturer la journée du {day} "
                                     f"(clôture à {config.CLOSING_HOUR_UTC}h GMT). "
                                     "Cliquez sur « Clôturer la journée ».")
-            self.banner.pack(fill="x", padx=8, pady=(6, 0), after=self.winfo_children()[0])
+            self.banner.pack(fill="x", padx=26, pady=(14, 0), before=self.area)
             if day not in self._warned_closure:
                 self._warned_closure.add(day)
                 theme.toast(self.app, f"Notification : clôturez la journée du {day}.",
@@ -131,4 +164,4 @@ class MainFrame(ttk.Frame):
             messagebox.showwarning("Clôture", str(e))
             return
         messagebox.showinfo("Clôture", f"Journée du {day} clôturée.")
-        self.refresh_orders()
+        self.refresh_all()
