@@ -32,6 +32,8 @@ Installez WhatsApp Desktop (Microsoft Store) et connectez-le au téléphone de l
 - **Factures / Commandes** : liste des commandes ; production et directeur : « Nouvelle commande ».
 - **Options avancées** (directeur) : utilisateurs et codes (initialiser / verrouiller / révoquer),
   stock et tarifs (modifier le prix unitaire, entrée en stock), statistiques.
+- **Nos Clients** : créés automatiquement à la 1re commande (aucun ajout manuel) ; total des factures
+  devant le nom ; clic sur un client → « Nouvelle commande » avec nom et téléphone déjà remplis.
 - **Dépenses** (tous) : « Nouvelle dépense » (date, désignation, montant), tracées par nom.
 - **Rapports PDF** (tous) : tri par période / statut / employé / client puis export PDF ;
   directeur sans limite, secrétariat et production limités à 7 jours en arrière.
@@ -42,3 +44,11 @@ Installez WhatsApp Desktop (Microsoft Store) et connectez-le au téléphone de l
 - `app/services.py` — règles métier ; `app/db.py` — base SQLite
 - `app/invoice.py` — facture PNG (modèle A5) ; `app/whatsapp.py` — envoi
 - `app/ui/` — écrans ; `installer/setup.iss` — installateur ; `assets/` — logo et icône
+
+## Synchronisation en ligne (Supabase) — pour l'application Android
+- Exécutez `supabase_bgraphic.sql` (fourni à part) dans Supabase > SQL Editor.
+- Créez les comptes directeurs dans Authentication > Users avec **le même mot de passe** que dans le logiciel.
+- Le logiciel envoie en arrière-plan les 14 derniers jours (commandes, dépenses, clôtures, stock/prix,
+  codes d'accès) et reçoit les actions faites sur Android (nouvelles commandes, verrouillage d'un
+  utilisateur…). Les données locales restent conservées sans limite.
+- URL et clé : `app/config.py` (SUPABASE_URL, SUPABASE_KEY). Indicateur « ☁ » dans le menu.

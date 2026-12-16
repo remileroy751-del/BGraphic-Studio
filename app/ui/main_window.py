@@ -1,9 +1,10 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .. import config, services
+from .. import cloud, config, services
 from . import theme
 from .admin_tab import AdminTab
+from .clients_page import ClientsPage
 from .dashboard import DashboardPage
 from .expenses_page import ExpensesPage
 from .orders_page import OrdersPage
@@ -40,6 +41,7 @@ class MainFrame(ttk.Frame):
         self.nav = {}
         entries = [("dashboard", "📊   Tableau de Bord"),
                    ("orders", "🧾   Factures / Commandes"),
+                   ("clients", "👥   Nos Clients"),
                    ("expenses", "💸   Dépenses"),
                    ("reports", "📄   Rapports PDF")]
         if self.role == "admin":
@@ -54,6 +56,9 @@ class MainFrame(ttk.Frame):
         bottom.pack(side="bottom", fill="x", padx=16, pady=16)
         ttk.Button(bottom, text="⏻  Déconnexion", command=lambda: app.logout()).pack(
             side="bottom", fill="x", pady=(10, 0))
+        self.cloud_lbl = tk.Label(bottom, bg=theme.SIDEBAR, fg="#9AA0AE", font=("Segoe UI", 9),
+                                  anchor="w", justify="left", wraplength=220)
+        self.cloud_lbl.pack(side="bottom", fill="x", pady=(8, 0))
         card = tk.Frame(bottom, bg=theme.SIDEBAR_ACTIVE, padx=12, pady=10)
         card.pack(side="bottom", fill="x")
         tk.Label(card, text=user["name"], bg=theme.SIDEBAR_ACTIVE, fg="white",
@@ -74,6 +79,7 @@ class MainFrame(ttk.Frame):
         self.pages = {
             "dashboard": DashboardPage(self.area, user),
             "orders": OrdersPage(self.area, app, user, on_change=self.refresh_all),
+            "clients": ClientsPage(self.area, app, user, on_new_order=self.new_order_for_client),
             "expenses": ExpensesPage(self.area, user),
             "reports": ReportsPage(self.area, app, user),
         }
@@ -100,10 +106,15 @@ class MainFrame(ttk.Frame):
         if hasattr(self.pages[key], "refresh"):
             self.pages[key].refresh()
 
+    def new_order_for_client(self, name: str, phone: str):
+        self.show("orders")
+        self.pages["orders"].new_order_for(name, phone)
+
     def refresh_all(self):
         self.pages["dashboard"].refresh()
         self.pages["orders"].refresh()
         self.pages["expenses"].refresh()
+        self.pages["clients"].refresh()
         self.check_closure()
 
     # ------------------------------------------------------------ rafraîchissement
@@ -125,6 +136,7 @@ class MainFrame(ttk.Frame):
                 self._last_sig = sig
                 self.refresh_all()
             self._tick += 1
+            self.cloud_lbl.config(text="☁ " + cloud.sync.status)
             if self.current == "admin" and self._tick % 2 == 0:
                 self.pages["admin"].refresh()
             if self._tick % 10 == 0:

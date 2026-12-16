@@ -122,7 +122,7 @@ class LoginFrame(ttk.Frame):
         except services.ServiceError as e:
             messagebox.showerror("Connexion impossible", str(e))
             return
-        self.app.on_login(user)
+        self.app.on_login(user, pw)
 
     def login_staff(self):
         try:

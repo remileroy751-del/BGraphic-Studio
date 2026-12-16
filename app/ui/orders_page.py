@@ -29,6 +29,12 @@ class OrdersPage(ttk.Frame):
         if self.on_change:
             self.on_change()
 
+    def new_order_for(self, name: str, phone: str):
+        """Ouvre « Nouvelle commande » avec le client déjà renseigné."""
+        if self.form:
+            self.tabs.select("➕  Nouvelle commande")
+            self.form.prefill(name, phone)
+
     def refresh(self):
         self.orders.refresh()
         if self.form:

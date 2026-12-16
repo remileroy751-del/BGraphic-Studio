@@ -113,6 +113,11 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 CREATE INDEX IF NOT EXISTS idx_expenses_day ON expenses(day);
 
+CREATE TABLE IF NOT EXISTS cloud_sync_state (
+    k TEXT PRIMARY KEY,
+    h TEXT
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -192,10 +197,32 @@ def execute(sql: str, args=()) -> int:
         return c.execute(sql, args).lastrowid
 
 
+def _ensure_column(conn, table: str, col: str, decl: str) -> None:
+    cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
+def _migrate(conn) -> None:
+    """Colonnes ajoutées pour la synchronisation en ligne (bases déjà installées)."""
+    import uuid
+    for col in ("uid", "updated_at", "remote_seen", "remote_device"):
+        _ensure_column(conn, "users", col, "TEXT")
+    _ensure_column(conn, "expenses", "uid", "TEXT")
+    conn.execute("UPDATE users SET updated_at=created_at WHERE updated_at IS NULL")
+    for r in conn.execute("SELECT id FROM users WHERE uid IS NULL AND role!='admin'").fetchall():
+        conn.execute("UPDATE users SET uid=? WHERE id=?", (str(uuid.uuid4()), r["id"]))
+    for r in conn.execute("SELECT id FROM expenses WHERE uid IS NULL").fetchall():
+        conn.execute("UPDATE expenses SET uid=? WHERE id=?", (str(uuid.uuid4()), r["id"]))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users(uid)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_uid ON expenses(uid)")
+
+
 def init_db() -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         now = ts()
         for email in config.ADMIN_EMAILS:
             name = email.split("@")[0].replace(".", " ").title()

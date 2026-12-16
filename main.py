@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import messagebox
 
-from app import config, db, services
+from app import cloud, config, db, services
 from app.ui import theme
 from app.ui.login import LoginFrame
 from app.ui.main_window import MainFrame
@@ -44,9 +44,11 @@ class App(tk.Tk):
     def show_login(self, message=None):
         self._swap(LoginFrame(self, self, message))
 
-    def on_login(self, user):
+    def on_login(self, user, secret=None):
         self.user = user
         self.session_id = services.start_session(user)
+        cloud.sync.start()
+        cloud.sync.set_credentials(user, secret)
         if user["role"] == "admin" and not services.setup_done():
             self._swap(WizardFrame(self, self, user))
         else:
@@ -56,6 +58,7 @@ class App(tk.Tk):
         self._swap(MainFrame(self, self, self.user, self.session_id))
 
     def logout(self, message=None):
+        cloud.sync.clear()
         if self.session_id:
             try:
                 services.end_session(self.session_id)
@@ -65,6 +68,7 @@ class App(tk.Tk):
         self.show_login(message)
 
     def on_close(self):
+        cloud.sync.clear()
         if self.session_id:
             try:
                 services.end_session(self.session_id)

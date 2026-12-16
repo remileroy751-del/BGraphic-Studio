@@ -4,9 +4,10 @@ import hmac
 import re
 import secrets
 import socket
+import uuid
 from datetime import datetime, timedelta, timezone
 
-from . import config, db
+from . import cloud, config, db
 
 
 class ServiceError(Exception):
@@ -103,10 +104,36 @@ def login_admin(email: str, password: str) -> dict:
     return row
 
 
+def _adopt_remote_user(u: dict) -> dict:
+    """Crée / met à jour l'utilisateur local à partir de la réponse du serveur en ligne."""
+    now = db.ts()
+    row = db.fetchone("SELECT * FROM users WHERE uid=?", (u["id"],))
+    if not row:
+        row = db.fetchone("SELECT * FROM users WHERE code=? AND role!='admin'", (u["code"],))
+    if not row:
+        db.execute("INSERT INTO users(role,name,code,created_at,uid,updated_at) "
+                   "VALUES(?,?,?,?,?,?)", (u["role"], u["name"], u["code"], now, u["id"], now))
+    else:
+        db.execute("UPDATE users SET name=?, code=?, uid=?, revoked=0, access_allowed=1 "
+                   "WHERE id=?", (u["name"], u["code"], u["id"], row["id"]))
+    return db.fetchone("SELECT * FROM users WHERE uid=?", (u["id"],))
+
+
 def login_staff(code: str) -> dict:
     code = (code or "").strip().upper()
     if not re.fullmatch(r"[SP][A-Z0-9]{4}", code):
         raise ServiceError("Code invalide : 5 caractères commençant par S ou P.")
+    remote = None
+    try:
+        remote = cloud.staff_login(code)     # None si hors ligne / non configuré
+    except cloud.CloudRejected as e:
+        if e.code == "ACCESS_LOCKED":
+            raise ServiceError("Votre accès a été interdit par le directeur.")
+        # « code inconnu » n'est fiable que si les codes ont déjà été envoyés en ligne
+        if get_setting("cloud_users_synced") == "1":
+            raise ServiceError("Code invalide ou révoqué.")
+    if remote:
+        return _adopt_remote_user(remote["user"])
     row = db.fetchone("SELECT * FROM users WHERE code=? AND revoked=0", (code,))
     if not row:
         raise ServiceError("Code invalide ou révoqué.")
@@ -155,15 +182,15 @@ def end_session(session_id: int) -> None:
 def force_logout_user(admin, user_id: int) -> None:
     now = db.ts()
     with db.tx() as c:
-        c.execute("UPDATE users SET access_allowed=0 WHERE id=? AND role!='admin'",
-                  (user_id,))
+        c.execute("UPDATE users SET access_allowed=0, updated_at=? WHERE id=? AND role!='admin'",
+                  (now, user_id))
         c.execute("UPDATE sessions SET force_logout=1, logout_at=? "
                   "WHERE user_id=? AND logout_at IS NULL", (now, user_id))
     log_action(admin, "FORCE_LOGOUT", f"user_id={user_id}")
 
 
 def allow_user(admin, user_id: int) -> None:
-    db.execute("UPDATE users SET access_allowed=1 WHERE id=?", (user_id,))
+    db.execute("UPDATE users SET access_allowed=1, updated_at=? WHERE id=?", (db.ts(), user_id))
     log_action(admin, "ALLOW_ACCESS", f"user_id={user_id}")
 
 
@@ -178,6 +205,12 @@ def users_overview() -> list:
     limit = db.ts(db.now_utc() - timedelta(seconds=config.ONLINE_TIMEOUT))
     for r in rows:
         r["online"] = bool(r["last_seen"] and r["last_seen"] >= limit)
+    remote = {x["id"]: x for x in db.fetchall(
+        "SELECT id, remote_seen, remote_device FROM users WHERE remote_seen IS NOT NULL")}
+    for r in rows:
+        x = remote.get(r["id"])
+        if x and x["remote_seen"] >= limit and not r["online"]:
+            r["online"], r["machine"], r["login_at"] = True, x["remote_device"], x["remote_seen"]
     return rows
 
 
@@ -336,8 +369,9 @@ def create_code(admin, role: str, first_name: str) -> dict:
             code = _PREFIX[role] + "".join(rest)
             if not c.execute("SELECT 1 FROM users WHERE code=?", (code,)).fetchone():
                 break
-        cur = c.execute("INSERT INTO users(role,name,code,created_at) VALUES(?,?,?,?)",
-                        (role, first_name, code, db.ts()))
+        cur = c.execute("INSERT INTO users(role,name,code,created_at,uid,updated_at) "
+                        "VALUES(?,?,?,?,?,?)",
+                        (role, first_name, code, db.ts(), str(uuid.uuid4()), db.ts()))
         uid = cur.lastrowid
     log_action(admin, "CODE_CREATED", f"{role} {first_name}")
     return {"id": uid, "name": first_name, "code": code}
@@ -348,9 +382,9 @@ def revoke_code(admin, user_id: int) -> None:
         raise ServiceError("Seul le directeur peut révoquer un code.")
     now = db.ts()
     with db.tx() as c:
-        c.execute("UPDATE users SET revoked=1, access_allowed=0, code=NULL "
+        c.execute("UPDATE users SET revoked=1, access_allowed=0, code=NULL, updated_at=? "
                   "WHERE id=? AND role!='admin'",
-                  (user_id,))
+                  (now, user_id))
         c.execute("UPDATE sessions SET force_logout=1, logout_at=? "
                   "WHERE user_id=? AND logout_at IS NULL", (now, user_id))
     log_action(admin, "CODE_REVOKED", f"user_id={user_id}")
@@ -373,7 +407,7 @@ def reset_code(admin, user_id: int) -> str:
             code = _PREFIX[u["role"]] + "".join(rest)
             if not c.execute("SELECT 1 FROM users WHERE code=?", (code,)).fetchone():
                 break
-        c.execute("UPDATE users SET code=? WHERE id=?", (code, user_id))
+        c.execute("UPDATE users SET code=?, updated_at=? WHERE id=?", (code, now, user_id))
         c.execute("UPDATE sessions SET force_logout=1, logout_at=? "
                   "WHERE user_id=? AND logout_at IS NULL", (now, user_id))
     log_action(admin, "CODE_RESET", f"user_id={user_id}")
@@ -602,6 +636,32 @@ def daily_totals(day_from: str, day_to: str) -> list:
         (day_from, day_to))
 
 
+# ------------------------------------------------------------------ clients
+def list_clients(search: str = "") -> list:
+    """Clients = personnes ayant passé commande (créés automatiquement, jamais saisis)."""
+    rows = db.fetchall(
+        "SELECT o.client_phone AS phone, COUNT(*) AS orders, COALESCE(SUM(o.total),0) AS total, "
+        "MAX(o.created_at) AS last_at, "
+        "(SELECT o2.client_name FROM orders o2 WHERE o2.client_phone=o.client_phone "
+        " ORDER BY o2.id DESC LIMIT 1) AS name "
+        "FROM orders o GROUP BY o.client_phone ORDER BY MAX(o.created_at) DESC")
+    q = (search or "").strip().lower()
+    if q:
+        rows = [r for r in rows if q in (r["name"] or "").lower() or q in r["phone"]]
+    return rows
+
+
+def client_orders(phone: str) -> list:
+    return db.fetchall("SELECT * FROM orders WHERE client_phone=? ORDER BY id DESC", (phone,))
+
+
+def close_sessions_local(uid: str) -> None:
+    """Ferme les sessions locales d'un utilisateur dont la session a été fermée en ligne
+    (verrouillage, code initialisé ou révoqué par le directeur)."""
+    db.execute("UPDATE sessions SET force_logout=1, logout_at=? WHERE logout_at IS NULL "
+               "AND user_id IN (SELECT id FROM users WHERE uid=?)", (db.ts(), uid))
+
+
 # ---------------------------------------------------------------- dépenses
 STAFF_HISTORY_DAYS = 7
 
@@ -626,8 +686,9 @@ def add_expense(user, day: str, designation: str, amount: int) -> int:
         raise ServiceError("Cette journée est clôturée : seul le directeur peut y ajouter "
                            "une dépense.")
     eid = db.execute("INSERT INTO expenses(day,designation,amount,created_at,created_by_id,"
-                     "created_by_name) VALUES(?,?,?,?,?,?)",
-                     (day, designation, int(amount), db.ts(), user["id"], user["name"]))
+                     "created_by_name,uid) VALUES(?,?,?,?,?,?,?)",
+                     (day, designation, int(amount), db.ts(), user["id"], user["name"],
+                      str(uuid.uuid4())))
     log_action(user, "EXPENSE_ADDED", f"{designation} {amount}")
     return eid
 

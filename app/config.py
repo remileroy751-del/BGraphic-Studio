@@ -5,7 +5,7 @@ import sys
 
 APP_NAME = "B-Graphic Studio"
 APP_FOLDER = "BGraphicStudio"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 COMPANY_LINES = [
     "Commerce général - Graphic Design",
@@ -24,6 +24,12 @@ ONLINE_TIMEOUT = 40                 # secondes sans signal => considéré hors l
 # Administrateurs (directeurs). Le mot de passe est créé à la 1re connexion
 # puis stocké (haché) dans la base de données de l'ordinateur.
 ADMIN_EMAILS = ["tyros.petros@gmail.com", "ekoue07@gmail.com"]
+
+# ---- Synchronisation en ligne (Supabase) : voir supabase_bgraphic.sql
+CLOUD_ENABLED = True
+SUPABASE_URL = "https://ckbzofyxuqjjqprfatvo.supabase.co"
+SUPABASE_KEY = "sb_publishable_8ijdg1ATt-rkkKu7f5TXFQ_CTVIOybF"
+CLOUD_POLL_SECONDS = 4
 
 READY_MESSAGE = ("Votre impression est prête, merci de passer la récupérer. "
                  "B-Graphic Studio")

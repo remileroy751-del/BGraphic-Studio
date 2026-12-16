@@ -19,7 +19,7 @@ class OrderForm(ttk.Frame):
 
         top = ttk.LabelFrame(self, text="  CLIENT  ", padding=12)
         top.pack(fill="x", pady=(0, 10))
-        ttk.Label(top, text="Nom du client *").grid(row=0, column=0, sticky="w")
+        ttk.Label(top, text="Nom et prénom du client *").grid(row=0, column=0, sticky="w")
         self.client = ttk.Entry(top, width=34)
         self.client.grid(row=1, column=0, padx=(0, 18), pady=3)
         ttk.Label(top, text="Numéro WhatsApp * (avec indicatif pays)").grid(row=0, column=1, sticky="w")
@@ -65,6 +65,14 @@ class OrderForm(ttk.Frame):
                                    style="Accent.TButton", command=self.save)
         self.save_btn.pack(side="right")
         self.refresh()
+
+    def prefill(self, name: str, phone: str) -> None:
+        """Ancien client : nom, prénom et téléphone déjà renseignés."""
+        self.client.delete(0, "end")
+        self.client.insert(0, name)
+        self.phone.delete(0, "end")
+        self.phone.insert(0, phone)
+        self.support.focus_set()
 
     # ------------------------------------------------------------------ données
     def refresh(self):
