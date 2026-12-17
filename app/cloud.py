@@ -335,6 +335,81 @@ def apply_users(remote: list) -> None:
                       (_ts(u.get("last_seen")), u.get("last_device"), loc["id"]))
 
 
+def apply_clients_pull(res: dict) -> None:
+    """Clients inscrits, commandes reçues (avec fichiers) et messagerie."""
+    now = db.ts()
+    recent = db.ts(db.now_utc() - timedelta(hours=24))
+    with db.tx() as c:
+        for k in res.get("clients") or []:
+            c.execute("INSERT INTO cl_clients(id,name,phone,created_at,last_seen) VALUES(?,?,?,?,?) "
+                      "ON CONFLICT(id) DO UPDATE SET name=excluded.name, phone=excluded.phone, "
+                      "last_seen=excluded.last_seen",
+                      (k["id"], k["name"], k["phone"], _ts(k.get("created_at")), _ts(k.get("last_seen"))))
+        for co in res.get("client_orders") or []:
+            created = _ts(co["created_at"])
+            is_new = c.execute("SELECT 1 FROM cl_orders WHERE id=?", (co["id"],)).fetchone() is None
+            c.execute("INSERT OR REPLACE INTO cl_orders(id,client_id,client_name,client_phone,support,"
+                      "note,status,invoice_no,created_at,invoiced_at,invoiced_by) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                      (co["id"], co["client_id"], co["client_name"], co["client_phone"], co["support"],
+                       co.get("note"), co["status"], co.get("invoice_no"), created,
+                       _ts(co.get("invoiced_at")), co.get("invoiced_by")))
+            for f in co.get("files") or []:
+                c.execute("INSERT OR IGNORE INTO cl_files(id,client_order_id,path,file_name,mime,"
+                          "size_bytes) VALUES(?,?,?,?,?,?)",
+                          (f["id"], co["id"], f["path"], f["file_name"], f.get("mime"),
+                           f.get("size_bytes") or 0))
+            if is_new and co["status"] == "received" and created >= recent:
+                n = len(co.get("files") or [])
+                _notify_to(c, "staff", co["id"],
+                           f"Nouvelle commande client reçue : {co['client_name']} "
+                           f"({n} fichier(s), {co['support']})", now)
+        names = {r["id"]: r["name"] for r in c.execute("SELECT id,name FROM cl_clients").fetchall()}
+        for m in res.get("messages") or []:
+            created = _ts(m["created_at"])
+            cur = c.execute("INSERT OR IGNORE INTO cl_msgs(id,client_id,sender,staff_name,body,"
+                            "created_at,seen) VALUES(?,?,?,?,?,?,?)",
+                            (m["id"], m["client_id"], m["sender"], m.get("staff_name"), m["body"],
+                             created, 0 if m["sender"] == "client" else 1))
+            if cur.rowcount and m["sender"] == "client" and created >= recent:
+                txt = m["body"] if len(m["body"]) <= 60 else m["body"][:57] + "…"
+                for role in ("admin", "secretary"):
+                    _notify_to(c, role, None,
+                               f"Message de {names.get(m['client_id'], 'un client')} : {txt}", now)
+
+
+def _notify_to(c, role, order_id, message, now):
+    c.execute("INSERT INTO notifications(target_role,kind,order_id,message,created_at) "
+              "VALUES(?,?,?,?,?)", (role, "client", order_id, message, now))
+
+
+def call(fn: str, payload: dict):
+    """Appel RPC authentifié avec la session en cours (actions : facture, message…)."""
+    tok = sync.token
+    if not config.CLOUD_ENABLED or not tok:
+        raise CloudError("OFFLINE")
+    body = {"p_token": tok}
+    body.update(payload)
+    return _post(fn, body)
+
+
+def public_url(path: str) -> str:
+    return f"{config.SUPABASE_URL}/storage/v1/object/public/client-uploads/{path}"
+
+
+def download(path: str, dest: str) -> None:
+    req = urllib.request.Request(public_url(path), headers={"apikey": config.SUPABASE_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+    except (urllib.error.URLError, OSError) as e:
+        raise CloudError(f"Téléchargement impossible : {e}")
+
+
 def apply_pull(res: dict, role: str) -> None:
     apply_orders(res.get("orders") or [])
     apply_expenses(res.get("expenses") or [])
@@ -351,6 +426,7 @@ class Sync:
         self.creds = None
         self.token = None
         self.since = None
+        self.since_clients = None
         self.status = "Hors connexion"
         self._lock = threading.Lock()
         self._started = False
@@ -365,7 +441,7 @@ class Sync:
         with self._lock:
             self.creds = {"role": user["role"], "uid": user.get("uid"), "email": user.get("email"),
                           "code": user.get("code"), "secret": secret}
-            self.token, self.since = None, None
+            self.token, self.since, self.since_clients = None, None, None
             self.status = "Connexion en ligne…"
 
     def clear(self) -> None:
@@ -437,6 +513,17 @@ class Sync:
                        "ON CONFLICT(key) DO UPDATE SET value='1'")
         apply_pull(res, creds["role"])
         self.since = res["server_time"]
+        try:                                   # clients, commandes reçues, messagerie
+            res2 = _post("app_sync_clients", {"p_token": self.token,
+                                              "p_since": self.since_clients})
+            apply_clients_pull(res2)
+            self.since_clients = res2["server_time"]
+        except CloudOffline:
+            raise
+        except CloudError as e:
+            if _code(str(e)) == "SESSION_CLOSED":
+                raise
+            # mise à jour SQL « clients » pas encore exécutée : on ignore
         self.status = "En ligne"
 
 

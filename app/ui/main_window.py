@@ -1,13 +1,15 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .. import cloud, config, services
+from .. import clientsvc, cloud, config, services
 from . import theme
 from .admin_tab import AdminTab
 from .clients_page import ClientsPage
 from .dashboard import DashboardPage
 from .expenses_page import ExpensesPage
+from .messages_page import MessagesPage
 from .orders_page import OrdersPage
+from .received_page import ReceivedPage
 from .reports_page import ReportsPage
 
 ROLE_LABEL = {"admin": "Directeur", "secretary": "Secrétariat", "production": "Production"}
@@ -41,9 +43,12 @@ class MainFrame(ttk.Frame):
         self.nav = {}
         entries = [("dashboard", "📊   Tableau de Bord"),
                    ("orders", "🧾   Factures / Commandes"),
+                   ("received", "📥   Commandes reçues"),
                    ("clients", "👥   Nos Clients"),
                    ("expenses", "💸   Dépenses"),
                    ("reports", "📄   Rapports PDF")]
+        if self.role in ("admin", "secretary"):
+            entries.insert(4, ("messages", "💬   Messagerie"))
         if self.role == "admin":
             entries.append(("admin", "⚙   Options avancées"))
         for key, text in entries:
@@ -79,10 +84,13 @@ class MainFrame(ttk.Frame):
         self.pages = {
             "dashboard": DashboardPage(self.area, user),
             "orders": OrdersPage(self.area, app, user, on_change=self.refresh_all),
+            "received": ReceivedPage(self.area, app, user),
             "clients": ClientsPage(self.area, app, user, on_new_order=self.new_order_for_client),
             "expenses": ExpensesPage(self.area, user),
             "reports": ReportsPage(self.area, app, user),
         }
+        if self.role in ("admin", "secretary"):
+            self.pages["messages"] = MessagesPage(self.area, app, user)
         if self.role == "admin":
             self.pages["admin"] = AdminTab(self.area, user)
 
@@ -115,7 +123,18 @@ class MainFrame(ttk.Frame):
         self.pages["orders"].refresh()
         self.pages["expenses"].refresh()
         self.pages["clients"].refresh()
+        self.pages["received"].refresh()
+        if "messages" in self.pages:
+            self.pages["messages"].refresh()
+        self.update_badges()
         self.check_closure()
+
+    def update_badges(self):
+        n = clientsvc.pending_count()
+        self.nav["received"].set_text("📥   Commandes reçues" + (f"  ({n})" if n else ""))
+        if "messages" in self.nav:
+            m = clientsvc.unread_messages()
+            self.nav["messages"].set_text("💬   Messagerie" + (f"  ({m})" if m else ""))
 
     # ------------------------------------------------------------ rafraîchissement
     def poll(self):
@@ -128,7 +147,8 @@ class MainFrame(ttk.Frame):
             notifs = services.unread_notifications(self.user)
             for n in notifs:
                 theme.toast(self.app, n["message"],
-                            theme.GREEN if n["kind"] == "order_done" else theme.BLUE)
+                            theme.GREEN if n["kind"] == "order_done"
+                            else theme.MAGENTA if n["kind"] == "client" else theme.BLUE)
             if notifs:
                 services.mark_notifications_read(self.user, [n["id"] for n in notifs])
             sig = services.orders_signature()

@@ -52,3 +52,11 @@ Installez WhatsApp Desktop (Microsoft Store) et connectez-le au téléphone de l
   codes d'accès) et reçoit les actions faites sur Android (nouvelles commandes, verrouillage d'un
   utilisateur…). Les données locales restent conservées sans limite.
 - URL et clé : `app/config.py` (SUPABASE_URL, SUPABASE_KEY). Indicateur « ☁ » dans le menu.
+
+## Application clients (v1.4)
+- **Commandes reçues** : images envoyées par les clients (format d'origine). Production / directeur :
+  télécharger, ouvrir, puis saisir les VRAIES dimensions → la facture est créée et devient visible
+  dans l'application du client. Le directeur, la secrétaire et la production sont notifiés.
+- **Messagerie** (directeur et secrétariat) : discussion type WhatsApp avec les clients.
+  Messages, images et commandes clients sont supprimés automatiquement au bout de 15 jours (Supabase).
+- Exécutez `supabase_update_clients.sql` dans Supabase avant d'utiliser ces onglets.

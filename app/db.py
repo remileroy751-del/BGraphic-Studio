@@ -113,6 +113,23 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 CREATE INDEX IF NOT EXISTS idx_expenses_day ON expenses(day);
 
+CREATE TABLE IF NOT EXISTS cl_clients (
+    id TEXT PRIMARY KEY, name TEXT, phone TEXT, created_at TEXT, last_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS cl_orders (
+    id TEXT PRIMARY KEY, client_id TEXT, client_name TEXT, client_phone TEXT,
+    support TEXT, note TEXT, status TEXT, invoice_no TEXT, created_at TEXT,
+    invoiced_at TEXT, invoiced_by TEXT
+);
+CREATE TABLE IF NOT EXISTS cl_files (
+    id TEXT PRIMARY KEY, client_order_id TEXT, path TEXT, file_name TEXT, mime TEXT,
+    size_bytes INTEGER
+);
+CREATE TABLE IF NOT EXISTS cl_msgs (
+    id INTEGER PRIMARY KEY, client_id TEXT, sender TEXT, staff_name TEXT, body TEXT,
+    created_at TEXT, seen INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS cloud_sync_state (
     k TEXT PRIMARY KEY,
     h TEXT

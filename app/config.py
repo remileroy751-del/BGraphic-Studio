@@ -5,7 +5,7 @@ import sys
 
 APP_NAME = "B-Graphic Studio"
 APP_FOLDER = "BGraphicStudio"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 COMPANY_LINES = [
     "Commerce général - Graphic Design",

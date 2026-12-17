@@ -208,6 +208,9 @@ class NavButton(tk.Frame):
         self.active = on
         self._paint(False)
 
+    def set_text(self, text: str):
+        self.lbl.config(text=text)
+
 
 class PillTabs(ttk.Frame):
     """Sous-onglets en « pilules » ; les pages sont affichées dans la zone du dessous."""

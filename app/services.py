@@ -534,7 +534,11 @@ def orders_signature() -> tuple:
         "COALESCE(SUM(CASE status WHEN 'new' THEN 1 WHEN 'in_production' THEN 10 "
         "ELSE 100 END),0) s, COALESCE(SUM(client_notified),0) n FROM orders")
     e = db.fetchone("SELECT COUNT(*) AS c, COALESCE(MAX(id),0) AS m FROM expenses")
-    return (r["c"], r["m"], r["s"], r["n"], e["c"], e["m"])
+    k = db.fetchone("SELECT (SELECT COUNT(*) FROM cl_orders) AS a, "
+                    "(SELECT COALESCE(SUM(CASE status WHEN 'received' THEN 1 ELSE 10 END),0) "
+                    " FROM cl_orders) AS b, (SELECT COUNT(*) FROM cl_msgs) AS c, "
+                    "(SELECT COUNT(*) FROM cl_clients) AS d")
+    return (r["c"], r["m"], r["s"], r["n"], e["c"], e["m"], k["a"], k["b"], k["c"], k["d"])
 
 
 def start_production(user, order_id: int) -> None:
@@ -586,14 +590,12 @@ def mark_client_notified(user, order_id: int) -> None:
 
 # ----------------------------------------------------------- notifications
 def unread_notifications(user) -> list:
-    if user["role"] != "secretary":
-        return []
     since = max(user["created_at"], db.ts(db.now_utc() - timedelta(days=1)))
     return db.fetchall(
-        "SELECT n.* FROM notifications n WHERE n.target_role='secretary' "
+        "SELECT n.* FROM notifications n WHERE n.target_role IN (?, 'staff') "
         "AND n.created_at>=? AND NOT EXISTS (SELECT 1 FROM notification_reads r "
         "WHERE r.notification_id=n.id AND r.user_id=?) ORDER BY n.id",
-        (since, user["id"]))
+        (user["role"], since, user["id"]))
 
 
 def mark_notifications_read(user, ids: list) -> None:
@@ -645,6 +647,11 @@ def list_clients(search: str = "") -> list:
         "(SELECT o2.client_name FROM orders o2 WHERE o2.client_phone=o.client_phone "
         " ORDER BY o2.id DESC LIMIT 1) AS name "
         "FROM orders o GROUP BY o.client_phone ORDER BY MAX(o.created_at) DESC")
+    known = {r["phone"] for r in rows}
+    for k in db.fetchall("SELECT * FROM cl_clients ORDER BY created_at DESC"):
+        if k["phone"] not in known:       # inscrit sur l'application, pas encore de facture
+            rows.append({"phone": k["phone"], "orders": 0, "total": 0,
+                         "last_at": k["created_at"], "name": k["name"]})
     q = (search or "").strip().lower()
     if q:
         rows = [r for r in rows if q in (r["name"] or "").lower() or q in r["phone"]]
