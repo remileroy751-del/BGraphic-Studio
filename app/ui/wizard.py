@@ -3,6 +3,7 @@ from tkinter import messagebox, ttk
 
 from .. import config, services
 from . import theme
+from .admin_tab import MaterialDialog
 from .codes_panel import CodesPanel
 
 
@@ -28,7 +29,7 @@ class WizardFrame(ttk.Frame):
             anchor="w", pady=(2, 12))
 
     # ------------------------------------------------------------ étape 1
-    def show_stock(self):
+    def show_stock(self, restore=None):
         self._reset("Configuration initiale — Étape 1 sur 2 : stock et tarifs",
                     "Saisissez le stock de départ de chaque matière première et son prix "
                     "de facturation. Supports en rouleau : stock en mètres, prix par m². "
@@ -70,14 +71,30 @@ class WizardFrame(ttk.Frame):
                     rw = ttk.Entry(box, width=10)
                     rw.grid(row=r, column=3, padx=4)
                     rw.insert(0, f"{m['roll_width']:g}")
+                if restore and m["id"] in restore:
+                    for w_, v in zip((st, pr, rw), restore[m["id"]]):
+                        if w_ is not None and v != "":
+                            w_.delete(0, "end")
+                            w_.insert(0, v)
                 self.entries[m["id"]] = (m, st, pr, rw)
                 r += 1
         ttk.Label(self.body, style="Muted.TLabel", wraplength=1000,
                   text="La largeur du rouleau sert à calculer la consommation réelle de "
                        "mètres de rouleau (surface imprimée ÷ largeur du rouleau).").pack(
             anchor="w", pady=8)
-        ttk.Button(self.body, text="Enregistrer et passer à l'étape 2  ➜",
-                   style="Accent.TButton", command=self.save_stock).pack(anchor="e")
+        bar = ttk.Frame(self.body)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="➕ Ajouter un autre support", style="Green.TButton",
+                   command=self.add_material).pack(side="left")
+        ttk.Button(bar, text="Enregistrer et passer à l'étape 2  ➜",
+                   style="Accent.TButton", command=self.save_stock).pack(side="right")
+
+    def add_material(self):
+        """Nouveau support : on conserve ce qui est déjà saisi dans le tableau."""
+        keep = {mid: tuple((e.get() if e is not None else "") for e in (st, pr, rw))
+                for mid, (m, st, pr, rw) in self.entries.items()}
+        if MaterialDialog(self, self.admin).result:
+            self.show_stock(restore=keep)
 
     @staticmethod
     def _num(entry, default=0.0):

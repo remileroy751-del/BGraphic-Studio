@@ -48,7 +48,7 @@ class OrdersTab(ttk.Frame):
         btns.pack(fill="x", pady=10)
         ttk.Button(btns, text="🧾 Voir la facture", style="Dark.TButton",
                    command=self.view_invoice).pack(side="left")
-        if role == "production":
+        if role in ("production", "admin"):
             ttk.Button(btns, text="▶ Lancer la production", style="Orange.TButton",
                        command=self.start).pack(side="left", padx=8)
             ttk.Button(btns, text="✔ Commande terminée", style="Green.TButton",

@@ -47,8 +47,7 @@ class MainFrame(ttk.Frame):
                    ("clients", "👥   Nos Clients"),
                    ("expenses", "💸   Dépenses"),
                    ("reports", "📄   Rapports PDF")]
-        if self.role in ("admin", "secretary"):
-            entries.insert(4, ("messages", "💬   Messagerie"))
+        entries.insert(4, ("messages", "💬   Messagerie"))
         if self.role == "admin":
             entries.append(("admin", "⚙   Options avancées"))
         for key, text in entries:
@@ -89,8 +88,7 @@ class MainFrame(ttk.Frame):
             "expenses": ExpensesPage(self.area, user),
             "reports": ReportsPage(self.area, app, user),
         }
-        if self.role in ("admin", "secretary"):
-            self.pages["messages"] = MessagesPage(self.area, app, user)
+        self.pages["messages"] = MessagesPage(self.area, app, user)
         if self.role == "admin":
             self.pages["admin"] = AdminTab(self.area, user)
 

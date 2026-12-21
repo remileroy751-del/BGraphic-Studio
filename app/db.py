@@ -1,5 +1,6 @@
 """Accès à la base SQLite (locale ou dans un dossier réseau partagé)."""
 import contextlib
+import hashlib
 import sqlite3
 from datetime import datetime, timezone
 
@@ -36,7 +37,14 @@ CREATE TABLE IF NOT EXISTS materials (
     stock REAL NOT NULL DEFAULT 0,
     price REAL NOT NULL DEFAULT 0,
     roll_width REAL NOT NULL DEFAULT 1.6,
-    configured INTEGER NOT NULL DEFAULT 0
+    configured INTEGER NOT NULL DEFAULT 0,
+    unit_label TEXT NOT NULL DEFAULT '',
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS stock_moves (
+    uid TEXT PRIMARY KEY, material TEXT NOT NULL, delta REAL NOT NULL, kind TEXT NOT NULL,
+    note TEXT, user_name TEXT, created_at TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -123,11 +131,11 @@ CREATE TABLE IF NOT EXISTS cl_orders (
 );
 CREATE TABLE IF NOT EXISTS cl_files (
     id TEXT PRIMARY KEY, client_order_id TEXT, path TEXT, file_name TEXT, mime TEXT,
-    size_bytes INTEGER
+    size_bytes INTEGER, support TEXT, qty INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS cl_msgs (
     id INTEGER PRIMARY KEY, client_id TEXT, sender TEXT, staff_name TEXT, body TEXT,
-    created_at TEXT, seen INTEGER NOT NULL DEFAULT 0
+    created_at TEXT, seen INTEGER NOT NULL DEFAULT 0, staff_label TEXT
 );
 
 CREATE TABLE IF NOT EXISTS cloud_sync_state (
@@ -220,9 +228,20 @@ def _ensure_column(conn, table: str, col: str, decl: str) -> None:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 
+def hash_password(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                               bytes.fromhex(salt), 200_000).hex()
+
+
 def _migrate(conn) -> None:
     """Colonnes ajoutées pour la synchronisation en ligne (bases déjà installées)."""
+    import secrets
     import uuid
+    _ensure_column(conn, "materials", "unit_label", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "materials", "updated_at", "TEXT")
+    _ensure_column(conn, "cl_files", "support", "TEXT")
+    _ensure_column(conn, "cl_files", "qty", "INTEGER NOT NULL DEFAULT 1")
+    _ensure_column(conn, "cl_msgs", "staff_label", "TEXT")
     for col in ("uid", "updated_at", "remote_seen", "remote_device"):
         _ensure_column(conn, "users", col, "TEXT")
     _ensure_column(conn, "expenses", "uid", "TEXT")
@@ -231,6 +250,16 @@ def _migrate(conn) -> None:
         conn.execute("UPDATE users SET uid=? WHERE id=?", (str(uuid.uuid4()), r["id"]))
     for r in conn.execute("SELECT id FROM expenses WHERE uid IS NULL").fetchall():
         conn.execute("UPDATE expenses SET uid=? WHERE id=?", (str(uuid.uuid4()), r["id"]))
+    # un seul directeur ; mot de passe initial par défaut (modifiable, stocké en ligne)
+    emails = [e.lower() for e in config.ADMIN_EMAILS]
+    ph = ",".join("?" * len(emails))
+    conn.execute(f"DELETE FROM sessions WHERE user_id IN (SELECT id FROM users "
+                 f"WHERE role='admin' AND lower(email) NOT IN ({ph}))", emails)
+    conn.execute(f"DELETE FROM users WHERE role='admin' AND lower(email) NOT IN ({ph})", emails)
+    for r in conn.execute("SELECT id FROM users WHERE role='admin' AND pw_hash IS NULL").fetchall():
+        salt = secrets.token_hex(16)
+        conn.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?",
+                     (salt, hash_password(config.DEFAULT_ADMIN_PASSWORD, salt), r["id"]))
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users(uid)")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_uid ON expenses(uid)")
 
@@ -239,7 +268,6 @@ def init_db() -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
-        _migrate(conn)
         now = ts()
         for email in config.ADMIN_EMAILS:
             name = email.split("@")[0].replace(".", " ").title()
@@ -250,5 +278,6 @@ def init_db() -> None:
             conn.execute(
                 "INSERT OR IGNORE INTO materials(name,kind) VALUES(?,?)",
                 (name, kind))
+        _migrate(conn)
     finally:
         conn.close()

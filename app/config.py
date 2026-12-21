@@ -5,7 +5,7 @@ import sys
 
 APP_NAME = "B-Graphic Studio"
 APP_FOLDER = "BGraphicStudio"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 COMPANY_LINES = [
     "Commerce général - Graphic Design",
@@ -23,7 +23,11 @@ ONLINE_TIMEOUT = 40                 # secondes sans signal => considéré hors l
 
 # Administrateurs (directeurs). Le mot de passe est créé à la 1re connexion
 # puis stocké (haché) dans la base de données de l'ordinateur.
-ADMIN_EMAILS = ["tyros.petros@gmail.com", "ekoue07@gmail.com"]
+ADMIN_EMAIL = "ekue07@gmail.com"
+ADMIN_EMAILS = [ADMIN_EMAIL]
+# Mot de passe initial du directeur (modifiable ensuite dans Options avancées → Options ;
+# il est alors enregistré en ligne sur Supabase).
+DEFAULT_ADMIN_PASSWORD = "Jesuistyros007"
 
 # ---- Synchronisation en ligne (Supabase) : voir supabase_bgraphic.sql
 CLOUD_ENABLED = True

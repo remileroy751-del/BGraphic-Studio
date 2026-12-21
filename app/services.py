@@ -95,11 +95,27 @@ def set_admin_password(email: str, password: str) -> None:
 
 
 def login_admin(email: str, password: str) -> dict:
-    row = db.fetchone("SELECT * FROM users WHERE role='admin' AND email=?",
-                      ((email or "").strip().lower(),))
-    if not row or not row["pw_hash"]:
+    """Le mot de passe est stocké EN LIGNE (Supabase) : s'il y a Internet, c'est lui qui fait
+    foi. Hors connexion, le dernier mot de passe connu de cet ordinateur est utilisé."""
+    email = (email or "").strip().lower()
+    row = db.fetchone("SELECT * FROM users WHERE role='admin' AND email=?", (email,))
+    if not row:
+        raise ServiceError("Cette adresse e-mail n'est pas autorisée comme directeur.")
+    try:
+        remote = cloud.admin_login(email, password or "")
+    except cloud.CloudRejected as e:
+        if e.code == "NOT_ADMIN":
+            raise ServiceError("Cette adresse e-mail n'est pas autorisée comme directeur.")
         raise ServiceError("E-mail ou mot de passe incorrect.")
-    if not hmac.compare_digest(_hash(password or "", row["pw_salt"]), row["pw_hash"]):
+    if remote:
+        salt = secrets.token_hex(16)
+        db.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?",
+                   (salt, _hash(password, salt), row["id"]))
+        if remote.get("setup_done"):           # configuration déjà faite en ligne : on l'adopte
+            set_setting("setup_done", "1")
+            set_setting("stock_configured", "1")
+        return db.fetchone("SELECT * FROM users WHERE id=?", (row["id"],))
+    if not row["pw_hash"] or not hmac.compare_digest(_hash(password or "", row["pw_salt"]), row["pw_hash"]):
         raise ServiceError("E-mail ou mot de passe incorrect.")
     return row
 
@@ -143,14 +159,28 @@ def login_staff(code: str) -> dict:
 
 
 def change_admin_password(user, old, new):
+    """Le mot de passe est enregistré en ligne : une connexion Internet est nécessaire."""
     row = db.fetchone("SELECT * FROM users WHERE id=?", (user["id"],))
-    if not hmac.compare_digest(_hash(old or "", row["pw_salt"]), row["pw_hash"]):
+    if not row["pw_hash"] or not hmac.compare_digest(_hash(old or "", row["pw_salt"]), row["pw_hash"]):
         raise ServiceError("Ancien mot de passe incorrect.")
     if len(new or "") < 8:
         raise ServiceError("Le nouveau mot de passe doit contenir au moins 8 caractères.")
+    try:
+        cloud.call("app_admin_set_password", {"p_old": old, "p_new": new})
+    except cloud.CloudOffline:
+        raise ServiceError("Connexion Internet requise : le mot de passe est enregistré en ligne.")
+    except cloud.CloudError as e:
+        code = str(e).split("|")[0].strip()
+        if code == "OFFLINE":
+            raise ServiceError("Connexion Internet requise : le mot de passe est enregistré en ligne.")
+        if code == "INVALID_CREDENTIALS":
+            raise ServiceError("Ancien mot de passe incorrect.")
+        if code == "PASSWORD_WEAK":
+            raise ServiceError("Le nouveau mot de passe doit contenir au moins 8 caractères.")
+        raise ServiceError(f"Changement impossible : {e}")
     salt = secrets.token_hex(16)
-    db.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?",
-               (salt, _hash(new, salt), user["id"]))
+    db.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?", (salt, _hash(new, salt), user["id"]))
+    cloud.sync.update_secret(new)
 
 
 # -------------------------------------------------------------- sessions
@@ -237,6 +267,13 @@ def list_materials() -> list:
     return db.fetchall("SELECT * FROM materials ORDER BY kind DESC, id")
 
 
+def _move(c, material: str, delta: float, kind: str, note: str, user_name: str) -> None:
+    """Mouvement de stock à synchroniser (identifiant unique : jamais appliqué deux fois en ligne)."""
+    c.execute("INSERT INTO stock_moves(uid,material,delta,kind,note,user_name,created_at,sent) "
+              "VALUES(?,?,?,?,?,?,?,0)",
+              (str(uuid.uuid4()), material, delta, kind, note, user_name, db.ts()))
+
+
 def save_initial_stock(admin, rows: list) -> None:
     """rows : [{id, stock, price, roll_width}].
     Un stock non saisi vaut 0 : le support ne pourra pas être facturé tant qu'une
@@ -254,15 +291,50 @@ def save_initial_stock(admin, rows: list) -> None:
             width = r.get("roll_width") or 0
             if m["kind"] == "roll" and width <= 0:
                 width = 1.6
-            c.execute("UPDATE materials SET stock=?, price=?, roll_width=?, configured=1 "
-                      "WHERE id=?", (stock, price, width if m["kind"] == "roll" else 1,
-                                     r["id"]))
-            if stock > 0:
+            c.execute("UPDATE materials SET stock=?, price=?, roll_width=?, configured=1, updated_at=? "
+                      "WHERE id=?", (stock, price, width if m["kind"] == "roll" else 1, db.ts(), r["id"]))
+            delta = stock - (m["stock"] or 0)       # seule la différence est enregistrée
+            if delta > 1e-9:
                 c.execute("INSERT INTO stock_movements(material_id,qty,kind,note,user_name,"
                           "created_at) VALUES(?,?,?,?,?,?)",
-                          (r["id"], stock, "initial", "Stock initial", admin["name"], db.ts()))
+                          (r["id"], delta, "initial", "Stock initial", admin["name"], db.ts()))
+                _move(c, m["name"], delta, "initial", "Stock initial", admin["name"])
+            elif delta < -1e-9:
+                _move(c, m["name"], delta, "adjust", "Correction à la configuration", admin["name"])
     set_setting("stock_configured", "1")
     log_action(admin, "STOCK_INIT")
+
+
+def add_material(admin, name: str, kind: str, unit_label: str, price: float,
+                 roll_width: float = 1.6, initial: float = 0) -> int:
+    """Nouveau support (directeur) : prix unitaire (au m² ou à l'unité) et quantité initiale."""
+    if admin["role"] != "admin":
+        raise ServiceError("Seul le directeur peut ajouter un support.")
+    name = (name or "").strip()
+    if len(name) < 2:
+        raise ServiceError("Saisissez le nom du support.")
+    if kind not in ("roll", "sheet"):
+        raise ServiceError("Type de support invalide.")
+    if price <= 0:
+        raise ServiceError("Le prix unitaire doit être supérieur à 0.")
+    if kind == "roll" and roll_width <= 0:
+        raise ServiceError("Largeur de rouleau invalide.")
+    if initial < 0:
+        raise ServiceError("La quantité initiale ne peut pas être négative.")
+    if db.fetchone("SELECT 1 AS x FROM materials WHERE lower(name)=lower(?)", (name,)):
+        raise ServiceError("Ce support existe déjà.")
+    unit = (unit_label or "").strip() or ("m" if kind == "roll" else "unité")
+    with db.tx() as c:
+        cur = c.execute("INSERT INTO materials(name,kind,stock,price,roll_width,configured,unit_label,"
+                        "updated_at) VALUES(?,?,?,?,?,1,?,?)",
+                        (name, kind, initial, price, roll_width if kind == "roll" else 1, unit, db.ts()))
+        mid = cur.lastrowid
+        if initial > 0:
+            c.execute("INSERT INTO stock_movements(material_id,qty,kind,note,user_name,created_at) "
+                      "VALUES(?,?,?,?,?,?)", (mid, initial, "initial", "Stock initial", admin["name"], db.ts()))
+            _move(c, name, initial, "initial", "Stock initial", admin["name"])
+    log_action(admin, "MATERIAL_ADDED", name)
+    return mid
 
 
 def update_price(admin, material_id: int, price: float, roll_width=None) -> None:
@@ -271,7 +343,8 @@ def update_price(admin, material_id: int, price: float, roll_width=None) -> None
     if price <= 0:
         raise ServiceError("Le prix unitaire doit être supérieur à 0.")
     with db.tx() as c:
-        c.execute("UPDATE materials SET price=? WHERE id=?", (price, material_id))
+        c.execute("UPDATE materials SET price=?, configured=1, updated_at=? WHERE id=?",
+                  (price, db.ts(), material_id))
         if roll_width:
             if roll_width <= 0:
                 raise ServiceError("Largeur de rouleau invalide.")
@@ -281,17 +354,19 @@ def update_price(admin, material_id: int, price: float, roll_width=None) -> None
 
 
 def add_stock(admin, material_id: int, qty: float, note: str = "") -> None:
-    """Entrée en stock (mètres de rouleau ou nombre de sheets)."""
+    """Entrée en stock (mètres de rouleau ou nombre d'unités)."""
     if admin["role"] != "admin":
         raise ServiceError("Seul le directeur peut faire une entrée en stock.")
     if qty <= 0:
         raise ServiceError("La quantité doit être supérieure à 0.")
     with db.tx() as c:
+        m = c.execute("SELECT name FROM materials WHERE id=?", (material_id,)).fetchone()
         c.execute("UPDATE materials SET stock = stock + ?, configured=1 WHERE id=?",
                   (qty, material_id))
         c.execute("INSERT INTO stock_movements(material_id,qty,kind,note,user_name,"
                   "created_at) VALUES(?,?,?,?,?,?)",
                   (material_id, qty, "entry", (note or "").strip(), admin["name"], db.ts()))
+        _move(c, m["name"], qty, "entry", (note or "").strip(), admin["name"])
     log_action(admin, "STOCK_ENTRY", f"id={material_id} qty={qty}")
 
 
@@ -484,10 +559,13 @@ def create_order(user, client_name: str, phone: str, lines: list) -> int:
                 raise ServiceError(f"Stock insuffisant pour « {m['name']} » : disponible "
                                    f"{m['available']:.2f}, nécessaire {n:.2f}.")
         total = sum(x["line_total"] for x in computed)
-        n = c.execute(
-            "SELECT COALESCE(MAX(CAST(substr(invoice_no,6) AS INTEGER)),0)+1 "
-            "FROM orders WHERE substr(invoice_no,1,4)=?", (str(now.year),)).fetchone()[0]
-        invoice_no = f"{now.year}-{n:04d}"
+        invoice_no = cloud.next_invoice()        # numéro central quand Internet est disponible
+        if not invoice_no or c.execute("SELECT 1 FROM orders WHERE invoice_no=?",
+                                       (invoice_no,)).fetchone():
+            n = c.execute(
+                "SELECT COALESCE(MAX(CAST(substr(invoice_no,7) AS INTEGER)),0)+1 "
+                "FROM orders WHERE invoice_no LIKE ?", (f"{now.year}-L%",)).fetchone()[0]
+            invoice_no = f"{now.year}-L{n:04d}"   # hors connexion : numéro local
         cur = c.execute(
             "INSERT INTO orders(invoice_no,client_name,client_phone,day,created_at,"
             "created_by_id,created_by_name,total) VALUES(?,?,?,?,?,?,?,?)",
@@ -542,8 +620,8 @@ def orders_signature() -> tuple:
 
 
 def start_production(user, order_id: int) -> None:
-    if user["role"] != "production":
-        raise ServiceError("Seule la production peut lancer une commande.")
+    if user["role"] not in ("production", "admin"):
+        raise ServiceError("Seuls la production et le directeur peuvent lancer une commande.")
     with db.tx() as c:
         o = c.execute("SELECT status FROM orders WHERE id=?", (order_id,)).fetchone()
         if not o or o["status"] != "new":
@@ -554,16 +632,16 @@ def start_production(user, order_id: int) -> None:
 
 
 def finish_order(user, order_id: int) -> None:
-    """Seule la production valide « commande terminée »."""
-    if user["role"] != "production":
-        raise ServiceError("Seule la production peut valider une commande terminée.")
+    """La production et le directeur valident « commande terminée »."""
+    if user["role"] not in ("production", "admin"):
+        raise ServiceError("Seuls la production et le directeur peuvent valider une commande terminée.")
     with db.tx() as c:
         o = c.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
         if not o or o["status"] == "done":
             raise ServiceError("Cette commande est déjà terminée.")
         if o["status"] != "in_production":
             raise ServiceError("Lancez d'abord la production de cette commande.")
-        for ln in c.execute("SELECT l.*, m.kind, m.roll_width FROM order_lines l "
+        for ln in c.execute("SELECT l.*, m.kind, m.roll_width, m.name AS mname FROM order_lines l "
                             "JOIN materials m ON m.id=l.material_id WHERE order_id=?",
                             (order_id,)).fetchall():
             if ln["kind"] == "roll":
@@ -572,6 +650,7 @@ def finish_order(user, order_id: int) -> None:
                 used = ln["qty"]
             c.execute("UPDATE materials SET stock = stock - ? WHERE id=?",
                       (used, ln["material_id"]))
+            _move(c, ln["mname"], -used, "consume", o["invoice_no"], user["name"])
         now = db.ts()
         c.execute("UPDATE orders SET status='done', done_at=?, done_by_name=?, "
                   "stock_deducted=1 WHERE id=?", (now, user["name"], order_id))

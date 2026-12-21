@@ -75,7 +75,7 @@ class ReceivedDetail(tk.Toplevel):
         outer = ttk.Frame(self, padding=18)
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text=self.co["client_name"], style="H2.TLabel").pack(anchor="w")
-        info = (f"Téléphone : {self.co['client_phone']}   •   Support choisi : {self.co['support']}   •   "
+        info = (f"Téléphone : {self.co['client_phone']}   •   Supports : {self.co['support']}   •   "
                 f"Reçue le {services.fmt_local(self.co['created_at'], False)}")
         ttk.Label(outer, text=info, style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
         if self.co["note"]:
@@ -84,14 +84,15 @@ class ReceivedDetail(tk.Toplevel):
         # ---- fichiers
         box = ttk.LabelFrame(outer, text="  IMAGES ENVOYÉES (format d'origine)  ", padding=10)
         box.pack(fill="x", pady=(10, 8))
-        self.tree = ttk.Treeview(box, columns=("name", "type", "size"), show="headings",
+        self.tree = ttk.Treeview(box, columns=("name", "support", "qty", "size"), show="headings",
                                  height=min(max(len(self.files), 2), 5), selectmode="extended")
-        for c, h, w, a in (("name", "Fichier", 460, "w"), ("type", "Type", 180, "w"),
-                           ("size", "Taille", 100, "e")):
+        for c, h, w, a in (("name", "Fichier", 330, "w"), ("support", "Format / support demandé", 210, "w"),
+                           ("qty", "Copies", 70, "center"), ("size", "Taille", 90, "e")):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=w, anchor=a)
         for f in self.files:
-            self.tree.insert("", "end", iid=f["id"], values=(f["file_name"], f["mime"] or "", _size(f["size_bytes"])))
+            self.tree.insert("", "end", iid=f["id"], values=(f["file_name"], f["support"] or "",
+                                                              f["qty"] or 1, _size(f["size_bytes"])))
         self.tree.pack(fill="x")
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(8, 0))
@@ -173,14 +174,14 @@ class ReceivedDetail(tk.Toplevel):
         for i, f in enumerate(self.files, 1):
             ttk.Label(self.form_box, text=f["file_name"][:38]).grid(row=i, column=0, sticky="w", padx=4, pady=3)
             cb = ttk.Combobox(self.form_box, values=names, state="readonly", width=18)
-            cb.set(self.co["support"] if self.co["support"] in names else (names[0] if names else ""))
+            cb.set(f["support"] if f["support"] in names else (names[0] if names else ""))
             cb.grid(row=i, column=1, padx=4)
             w, h, q = (ttk.Entry(self.form_box, width=10), ttk.Entry(self.form_box, width=10),
                        ttk.Entry(self.form_box, width=6))
             w.grid(row=i, column=2, padx=4)
             h.grid(row=i, column=3, padx=4)
             q.grid(row=i, column=4, padx=4)
-            q.insert(0, "1")
+            q.insert(0, str(f["qty"] or 1))
             self.rows.append((f, cb, w, h, q))
         ttk.Label(self.form_box, style="Muted.TLabel",
                   text="Largeur / hauteur : uniquement pour les supports au mètre. La facture sera visible "

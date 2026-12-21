@@ -10,7 +10,7 @@ niveaux d'accès (Directeur / Secrétariat / Production), WhatsApp, clôture de 
    (installateur avec icône Bureau) et `BGraphicStudio_portable.zip`.
 
 ## Première utilisation
-1. Installez, lancez, onglet **Directeur** : `tyros.petros@gmail.com` ou `ekoue07@gmail.com`.
+1. Installez, lancez, onglet **Directeur** : `ekue07@gmail.com`.
    À la 1re connexion le logiciel demande de créer le mot de passe (haché, enregistré
    dans la base sur l'ordinateur). Faites-le dès l'installation.
 2. Étape 1 : stock initial + prix par m² / par sheet (un stock vide = 0, support non facturable jusqu'à une entrée en stock).
@@ -60,3 +60,14 @@ Installez WhatsApp Desktop (Microsoft Store) et connectez-le au téléphone de l
 - **Messagerie** (directeur et secrétariat) : discussion type WhatsApp avec les clients.
   Messages, images et commandes clients sont supprimés automatiquement au bout de 15 jours (Supabase).
 - Exécutez `supabase_update_clients.sql` dans Supabase avant d'utiliser ces onglets.
+
+## Version 1.5 — base unique en ligne
+- Un seul directeur : `ekue07@gmail.com` (mot de passe initial `Jesuistyros007`, modifiable dans
+  Options avancées → Options ; il est alors enregistré en ligne et nécessite Internet).
+- Supports, prix et stocks : enregistrés en ligne ET sur l'ordinateur ; la base en ligne fait foi.
+  Le directeur peut ajouter de nouveaux supports (prix au m² ou à l'unité + quantité initiale).
+- Sans Internet : le logiciel fonctionne (commandes, factures numérotées « AAAA-L0001 », stock,
+  dépenses) puis tout se synchronise automatiquement au retour de la connexion.
+- Production **et** directeur peuvent lancer / terminer une commande.
+- Messagerie pour tous les postes ; réponses signées (Production (Prénom), Le Directeur…).
+- Zoom sur les factures (boutons 🔍 ou Ctrl + molette). Messages, images et commandes clients : 14 jours.

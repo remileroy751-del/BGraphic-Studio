@@ -60,6 +60,64 @@ def choose_data_folder(widget) -> None:
                         "Fermez puis rouvrez le logiciel pour appliquer partout.")
 
 
+class MaterialDialog(tk.Toplevel):
+    """Nouveau support d'impression (directeur) : type, unité, prix unitaire, quantité initiale."""
+
+    TYPES = ("Au mètre carré (rouleau, stock en mètres)", "À l'unité (sheet, pièce… stock en unités)")
+
+    def __init__(self, parent, admin):
+        super().__init__(parent)
+        self.admin, self.result = admin, False
+        self.title("Ajouter un support")
+        self.configure(bg=theme.BG)
+        self.transient(parent.winfo_toplevel())
+        f = ttk.Frame(self, padding=22)
+        f.pack()
+        ttk.Label(f, text="Nouveau support d'impression", style="H2.TLabel").pack(anchor="w", pady=(0, 10))
+        self.vars = {}
+
+        def row(label, key, default=""):
+            ttk.Label(f, text=label).pack(anchor="w")
+            e = ttk.Entry(f, width=44)
+            e.insert(0, default)
+            e.pack(fill="x", pady=(2, 8))
+            self.vars[key] = e
+
+        row("Nom du support *", "name")
+        ttk.Label(f, text="Type de support *").pack(anchor="w")
+        self.kind = ttk.Combobox(f, state="readonly", values=self.TYPES, width=42)
+        self.kind.current(0)
+        self.kind.pack(fill="x", pady=(2, 8))
+        row("Nom de l'unité (ex : sheet, pièce, carte) — pour les supports à l'unité", "unit", "unité")
+        row("Prix unitaire (FCFA par m² ou par unité) *", "price")
+        row("Largeur du rouleau en mètres (supports au m²)", "width", "1.6")
+        row("Quantité initiale en stock (mètres ou unités)", "initial", "0")
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(6, 0))
+        ttk.Button(b, text="Ajouter le support", style="Accent.TButton", command=self._ok).pack(side="right")
+        ttk.Button(b, text="Annuler", command=self.destroy).pack(side="right", padx=8)
+        self.vars["name"].focus()
+        self.grab_set()
+        self.wait_window()
+
+    def _ok(self):
+        try:
+            kind = "roll" if self.kind.current() == 0 else "sheet"
+            services.add_material(
+                self.admin, self.vars["name"].get(), kind, self.vars["unit"].get(),
+                theme.parse_float(self.vars["price"].get()),
+                theme.parse_float(self.vars["width"].get() or "1.6"),
+                theme.parse_float(self.vars["initial"].get() or "0"))
+        except ValueError:
+            messagebox.showwarning("Support", "Saisissez des nombres valides (prix, largeur, quantité).", parent=self)
+            return
+        except services.ServiceError as e:
+            messagebox.showwarning("Support", str(e), parent=self)
+            return
+        self.result = True
+        self.destroy()
+
+
 # ====================================================== Utilisateurs & accès
 class UsersPanel(ttk.Frame):
     ROLE_LBL = {"admin": "Directeur", "secretary": "Secrétariat", "production": "Production"}
@@ -235,13 +293,17 @@ class StockPanel(ttk.Frame):
     def __init__(self, parent, admin):
         super().__init__(parent)
         self.admin = admin
-        ttk.Label(self, text="Supports d'impression — cliquez sur un support pour agir",
-                  style="H2.TLabel").pack(anchor="w", pady=(0, 6))
+        top = ttk.Frame(self)
+        top.pack(fill="x", pady=(0, 6))
+        ttk.Label(top, text="Supports d'impression — cliquez sur un support pour agir",
+                  style="H2.TLabel").pack(side="left")
+        ttk.Button(top, text="➕ Ajouter un support", style="Green.TButton",
+                   command=self.new_material).pack(side="right")
         cols = ("name", "kind", "stock", "price", "width")
         self.tree = ttk.Treeview(self, columns=cols, show="headings", selectmode="browse", height=9)
         for c, h, w, a in (("name", "Support", 190, "w"), ("kind", "Type", 120, "center"),
                            ("stock", "Stock actuel", 150, "e"),
-                           ("price", "Prix unitaire (FCFA)", 190, "e"),
+                           ("price", "Prix unitaire (FCFA / m² ou unité)", 230, "e"),
                            ("width", "Largeur rouleau (m)", 160, "center")):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=w, anchor=a)
@@ -273,16 +335,20 @@ class StockPanel(ttk.Frame):
         self.tree.delete(*self.tree.get_children())
         self.mats = {m["id"]: m for m in services.list_materials()}
         for m in self.mats.values():
-            unit = "m" if m["kind"] == "roll" else "sheets"
+            unit = "m" if m["kind"] == "roll" else (m["unit_label"] or "unités")
             self.tree.insert("", "end", iid=str(m["id"]),
                              tags=("empty",) if m["stock"] <= 0 else (), values=(
-                m["name"], "Rouleau (m)" if m["kind"] == "roll" else "Sheet",
+                m["name"], "Rouleau (prix au m²)" if m["kind"] == "roll" else "À l'unité",
                 f"{m['stock']:.2f}".rstrip("0").rstrip(".") + f" {unit}" if m["stock"] else f"0 {unit}  ⛔",
                 services.money(m["price"]) if m["price"] else "— non défini",
                 f"{m['roll_width']:g}" if m["kind"] == "roll" else "—"))
         if sel and self.tree.exists(sel[0]):
             self.tree.selection_set(sel[0])
         self._update_actions()
+
+    def new_material(self):
+        if MaterialDialog(self, self.admin).result:
+            self.refresh()
 
     def _selected(self):
         sel = self.tree.selection()
@@ -310,7 +376,7 @@ class StockPanel(ttk.Frame):
         m = self._selected()
         if not m:
             return
-        unit = "par m²" if m["kind"] == "roll" else "par sheet"
+        unit = "par m²" if m["kind"] == "roll" else "par unité"
         fields = [(f"Nouveau prix unitaire de facturation ({unit}, FCFA)",
                    f"{m['price']:g}" if m["price"] else "")]
         if m["kind"] == "roll":
@@ -333,7 +399,7 @@ class StockPanel(ttk.Frame):
         m = self._selected()
         if not m:
             return
-        unit = "mètres" if m["kind"] == "roll" else "sheets"
+        unit = "mètres" if m["kind"] == "roll" else (m["unit_label"] or "unités")
         res = ask_fields(self, "Entrée en stock", f"Entrée en stock : « {m['name']} »",
                          [(f"Quantité reçue ({unit})", ""),
                           ("Note (fournisseur, n° de bon… — facultatif)", "")],
@@ -413,7 +479,7 @@ class OptionsPanel(ttk.Frame):
         old = simpledialog.askstring("Mot de passe", "Mot de passe actuel :", show="•", parent=self)
         if old is None:
             return
-        new = simpledialog.askstring("Mot de passe", "Nouveau mot de passe (8 car. min.) :",
+        new = simpledialog.askstring("Mot de passe", "Nouveau mot de passe (8 car. min.) — enregistré en ligne :",
                                      show="•", parent=self)
         if new is None:
             return

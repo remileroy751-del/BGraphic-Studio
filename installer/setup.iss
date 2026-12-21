@@ -1,6 +1,6 @@
 ; Script Inno Setup — installateur Windows de B-Graphic Studio
 #define MyAppName "B-Graphic Studio"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.5.0"
 #define MyAppExe "BGraphicStudio.exe"
 
 [Setup]
@@ -36,3 +36,19 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "Lancer {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// À la désinstallation : proposer de supprimer aussi les données (base, factures, configuration)
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if MsgBox('Supprimer aussi toutes les données de B-Graphic Studio sur cet ordinateur' + #13#10 +
+              '(base de données, factures, configuration) ?' + #13#10 + #13#10 +
+              'Choisissez « Non » pour les conserver.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DelTree(ExpandConstant('{userappdata}\BGraphicStudio'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\BGraphicStudio'), True, True, True);
+    end;
+  end;
+end;

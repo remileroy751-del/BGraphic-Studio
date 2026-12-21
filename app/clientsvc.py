@@ -134,12 +134,13 @@ def unread_messages() -> int:
 
 
 def send_message(user: dict, client_id: str, body: str) -> None:
-    if user["role"] not in ("admin", "secretary"):
-        raise services.ServiceError("La messagerie est réservée à la direction et au secrétariat.")
+    if user["role"] not in ("admin", "secretary", "production"):
+        raise services.ServiceError("Messagerie non autorisée.")
     body = (body or "").strip()
     if not body:
         raise services.ServiceError("Saisissez un message.")
     m = _call("app_msg_send", {"p_client_id": client_id, "p_body": body})
-    db.execute("INSERT OR IGNORE INTO cl_msgs(id,client_id,sender,staff_name,body,created_at,seen) "
-               "VALUES(?,?,?,?,?,?,1)",
-               (m["id"], client_id, "staff", m.get("staff_name"), m["body"], cloud._ts(m["created_at"])))
+    db.execute("INSERT OR IGNORE INTO cl_msgs(id,client_id,sender,staff_name,body,created_at,seen,"
+               "staff_label) VALUES(?,?,?,?,?,?,1,?)",
+               (m["id"], client_id, "staff", m.get("staff_name"), m["body"],
+                cloud._ts(m["created_at"]), m.get("staff_label")))

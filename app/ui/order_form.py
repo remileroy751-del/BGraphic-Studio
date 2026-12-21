@@ -85,7 +85,7 @@ class OrderForm(ttk.Frame):
             elif m["kind"] == "roll":
                 label = f"{m['name']}  ({m['available']:.1f} m dispo)"
             else:
-                label = f"{m['name']}  ({m['available']:g} sheets dispo)"
+                label = f"{m['name']}  ({m['available']:g} {m['unit_label'] or 'unités'} dispo)"
             m["blocked"] = m["price"] <= 0 or m["available"] <= 1e-9
             self.mats[label] = m
         current = self.support.get()

@@ -8,11 +8,10 @@ from . import theme
 
 
 class InvoiceWindow(tk.Toplevel):
-    """Facture à gauche, boutons Imprimer / Envoyer au client à côté."""
+    """Facture (avec zoom) à gauche, boutons Imprimer / Envoyer au client à côté."""
 
     def __init__(self, parent, order_id: int):
         super().__init__(parent)
-        self.title("Facture")
         self.configure(bg=theme.BG)
         self.order = services.get_order(order_id)
         self.title(f"Facture {self.order['invoice_no']}")
@@ -22,14 +21,34 @@ class InvoiceWindow(tk.Toplevel):
             messagebox.showerror("Facture", f"Impossible de générer la facture : {exc}")
             self.destroy()
             return
-        img = Image.open(self.path)
-        h = min(780, self.winfo_screenheight() - 140)
-        w = int(img.width * h / img.height)
-        self.photo = ImageTk.PhotoImage(img.resize((w, h), Image.LANCZOS))
+        self.pil = Image.open(self.path)
+        self.base_h = min(780, self.winfo_screenheight() - 160)
+        self.zoom = 1.0
 
-        left = tk.Frame(self, bg="#888888", padx=6, pady=6)
+        left = tk.Frame(self, bg="#888888", padx=4, pady=4)
         left.pack(side="left", padx=12, pady=12)
-        tk.Label(left, image=self.photo, bd=0).pack()
+        bar = tk.Frame(left, bg="#888888")
+        bar.pack(fill="x", pady=(0, 4))
+        for text, cmd in (("🔍+", lambda: self.set_zoom(self.zoom * 1.25)),
+                          ("🔍−", lambda: self.set_zoom(self.zoom / 1.25)),
+                          ("Ajuster", lambda: self.set_zoom(1.0))):
+            tk.Button(bar, text=text, command=cmd, bd=0, padx=10, pady=2).pack(side="left", padx=2)
+        tk.Label(bar, text="  Ctrl + molette : zoom", bg="#888888", fg="white",
+                 font=("Segoe UI", 9)).pack(side="left")
+        wrap = tk.Frame(left, bg="#888888")
+        wrap.pack()
+        w0 = int(self.pil.width * self.base_h / self.pil.height)
+        self.canvas = tk.Canvas(wrap, width=w0, height=self.base_h, bg="#888888", highlightthickness=0)
+        sy = ttk.Scrollbar(wrap, orient="vertical", command=self.canvas.yview)
+        sx = ttk.Scrollbar(left, orient="horizontal", command=self.canvas.xview)
+        self.canvas.config(yscrollcommand=sy.set, xscrollcommand=sx.set)
+        self.canvas.grid(row=0, column=0)
+        sy.grid(row=0, column=1, sticky="ns")
+        sx.pack(fill="x")
+        self.canvas.bind("<Control-MouseWheel>",
+                         lambda e: self.set_zoom(self.zoom * (1.15 if e.delta > 0 else 1 / 1.15)))
+        self.canvas.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(-1 * (e.delta // 120), "units"))
+        self.set_zoom(1.0)
 
         right = ttk.Frame(self, padding=16)
         right.pack(side="left", fill="y", pady=12, padx=(0, 12))
@@ -44,9 +63,17 @@ class InvoiceWindow(tk.Toplevel):
                    command=self.print_it).pack(fill="x", pady=6)
         ttk.Button(right, text="📲  Envoyer au client\n(WhatsApp Desktop, facture en PNG)",
                    style="Green.TButton", command=self.send_it).pack(fill="x", pady=6)
-        ttk.Button(right, text="Fermer", command=self.destroy).pack(
-            side="bottom", fill="x")
+        ttk.Button(right, text="Fermer", command=self.destroy).pack(side="bottom", fill="x")
         self.transient(parent)
+
+    def set_zoom(self, z: float):
+        self.zoom = max(0.5, min(z, 4.0))
+        h = int(self.base_h * self.zoom)
+        w = int(self.pil.width * h / self.pil.height)
+        self.photo = ImageTk.PhotoImage(self.pil.resize((w, h), Image.LANCZOS))
+        self.canvas.delete("all")
+        self.canvas.create_image(0, 0, anchor="nw", image=self.photo)
+        self.canvas.config(scrollregion=(0, 0, w, h))
 
     def print_it(self):
         try:

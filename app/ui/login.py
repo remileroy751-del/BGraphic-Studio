@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, ttk
 
 from .. import services
 from . import theme
@@ -99,29 +99,15 @@ class LoginFrame(ttk.Frame):
     def login_admin(self):
         email = self.email.get().strip().lower()
         pw = self.password.get()
+        self.config(cursor="watch")
+        self.update_idletasks()
         try:
-            if services.admin_needs_password(email):
-                if not messagebox.askyesno(
-                        "Première connexion",
-                        "C'est votre première connexion.\nVoulez-vous créer votre mot "
-                        "de passe maintenant ?"):
-                    return
-                p1 = simpledialog.askstring("Nouveau mot de passe",
-                                            "Choisissez un mot de passe (8 caractères min.) :",
-                                            show="•", parent=self)
-                if not p1:
-                    return
-                p2 = simpledialog.askstring("Confirmation", "Confirmez le mot de passe :",
-                                            show="•", parent=self)
-                if p1 != p2:
-                    messagebox.showerror("Erreur", "Les deux mots de passe sont différents.")
-                    return
-                services.set_admin_password(email, p1)
-                pw = p1
             user = services.login_admin(email, pw)
         except services.ServiceError as e:
+            self.config(cursor="")
             messagebox.showerror("Connexion impossible", str(e))
             return
+        self.config(cursor="")
         self.app.on_login(user, pw)
 
     def login_staff(self):

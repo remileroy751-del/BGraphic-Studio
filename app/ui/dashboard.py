@@ -59,18 +59,47 @@ class DashboardPage(ttk.Frame):
             for c, k in enumerate(("ca", "dep", "cl")):
                 self.month[k].grid(row=0, column=c, sticky="nsew", padx=(0 if c == 0 else 8, 0))
 
-        # bannières recadrées en bas
-        self.banners = tk.Frame(self, bg=theme.BG)
-        self.banners.pack(side="bottom", fill="x", pady=(14, 0))
-        h = 235 if user["role"] == "admin" else 285
-        self.img_studio = theme.banner_image("studio", height=h)
-        self.img_contact = theme.banner_image("contact", height=h)
-        for img in (self.img_studio, self.img_contact):
-            holder = tk.Frame(self.banners, bg=theme.CARD, highlightbackground=theme.BORDER,
-                              highlightthickness=1)
-            holder.pack(side="left", padx=(0, 12))
-            tk.Label(holder, image=img, bd=0, bg=theme.CARD).pack()
+        # bas de page : logo, activité et contacts (s'adapte à la place disponible)
+        self.brand = tk.Canvas(self, bg=theme.CARD, height=230, bd=0, highlightthickness=1,
+                               highlightbackground=theme.BORDER)
+        self.brand.pack(fill="both", expand=True, pady=(14, 0))
+        self.brand.bind("<Configure>", self._draw_brand)
         self.refresh()
+
+    def _draw_brand(self, event):
+        """Logo centré, avec le texte aligné en dessous."""
+        c, w, h = self.brand, event.width, event.height
+        c.delete("all")
+        cx = w // 2
+        # textes d'abord : leur hauteur réelle détermine la taille du logo
+        items = [
+            c.create_text(cx, 0, anchor="n", fill=theme.DARK, font=("Segoe UI Black", 15),
+                          text="INFOGRAPHIE  -  IMPRIMERIE  -  PUB"),
+            c.create_text(cx, 0, anchor="n", fill=theme.RED, font=("Segoe UI Semibold", 13),
+                          text="+228 98 05 05 50  /  90 32 70 00"),
+            c.create_text(cx, 0, anchor="n", fill=theme.MUTED, font=("Segoe UI Semibold", 11),
+                          text="Baguida - TOGO"),
+        ]
+        heights = [c.bbox(i)[3] - c.bbox(i)[1] for i in items]
+        gaps = (6, 14, 2)                       # au-dessus de chaque ligne
+        text_h = sum(heights) + sum(gaps)
+        ratio = 326 / 1080                      # proportions de assets/logo.png
+        logo_w = int(min(480, w - 40, (h - text_h - 20) / ratio))
+        logo_w = max(logo_w // 10 * 10, 160)
+        self.img_logo = theme.logo_image(logo_w)
+        logo_h = self.img_logo.height()
+        y = max((h - logo_h - text_h) // 2, 4)
+        c.create_image(cx, y, anchor="n", image=self.img_logo)
+        y += logo_h
+        for item, gap, height in zip(items, gaps, heights):
+            y += gap
+            c.coords(item, cx, y)
+            y += height
+        # petit filet tricolore (couleurs du logo) entre l'activité et les numéros
+        line_y = c.coords(items[1])[1] - gaps[1] // 2
+        for i, color in enumerate((theme.CYAN, theme.MAGENTA, theme.YELLOW)):
+            x = cx - 90 + i * 60
+            c.create_rectangle(x, line_y - 1, x + 60, line_y + 2, fill=color, width=0)
 
     def refresh(self):
         t, y = services.today_day(), services.yesterday_day()

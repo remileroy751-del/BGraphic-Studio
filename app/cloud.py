@@ -72,6 +72,33 @@ def staff_login(code: str):
         return None
 
 
+def admin_login(email: str, password: str):
+    """Mot de passe du directeur vérifié EN LIGNE. None si hors connexion / non configuré."""
+    if not config.CLOUD_ENABLED:
+        return None
+    try:
+        return _post("app_login_admin", {"p_email": email, "p_password": password,
+                                         "p_device": socket.gethostname()}, 8)
+    except CloudOffline:
+        return None
+    except CloudError as e:
+        if _code(str(e)) in ("INVALID_CREDENTIALS", "NOT_ADMIN"):
+            raise CloudRejected(_code(str(e)))
+        return None
+
+
+def next_invoice():
+    """Numéro de facture central (AAAA-NNNN) ; None si hors connexion (numéro local ensuite)."""
+    tok = sync.token
+    if not config.CLOUD_ENABLED or not tok:
+        return None
+    try:
+        res = _post("app_next_invoice", {"p_token": tok}, 4)
+        return res if isinstance(res, str) and res else None
+    except CloudError:
+        return None
+
+
 # ------------------------------------------------------------------ outils
 def _iso(ts):
     return ts.replace(" ", "T") + "Z" if ts else None
@@ -162,17 +189,31 @@ def build_push(role: str):
         if out:
             push["closures"] = out
 
-    # --- supports (stock / prix) : le logiciel est la référence
-    out = []
-    for m in db.fetchall("SELECT * FROM materials"):
-        obj = {"name": m["name"], "kind": m["kind"], "stock": round(m["stock"], 4),
-               "price": m["price"], "roll_width": m["roll_width"]}
-        key, h = f"mat:{m['name']}", _hash(obj)
-        if state.get(key) != h:
-            out.append(obj)
-            pending[key] = h
-    if out:
-        push["materials"] = out
+    # --- supports : définitions (nom, type, unité, prix, largeur) — directeur ; configurés seulement
+    if role == "admin":
+        out = []
+        for m in db.fetchall("SELECT * FROM materials WHERE configured=1"):
+            obj = {"name": m["name"], "kind": m["kind"], "unit_label": m["unit_label"] or "",
+                   "price": m["price"], "roll_width": m["roll_width"]}
+            key, h = f"mat:{m['name']}", _hash(obj)
+            if state.get(key) != h:
+                obj["updated_at"] = _iso(m["updated_at"] or db.ts())
+                out.append(obj)
+                pending[key] = h
+        if out:
+            push["materials"] = out
+
+    # --- mouvements de stock non encore envoyés (entrées, consommation) : jamais perdus hors connexion
+    moves = []
+    for mv in db.fetchall("SELECT * FROM stock_moves WHERE sent=0 ORDER BY created_at"):
+        if role != "admin" and mv["kind"] != "consume":
+            continue
+        moves.append({"uid": mv["uid"], "material": mv["material"], "delta": mv["delta"],
+                      "kind": mv["kind"], "note": mv["note"], "user_name": mv["user_name"],
+                      "created_at": _iso(mv["created_at"])})
+        pending[f"mv:{mv['uid']}"] = "sent"
+    if moves:
+        push["movements"] = moves
 
     # --- codes d'accès + présence (directeur)
     if role == "admin":
@@ -204,6 +245,9 @@ def _mark_sent(pending: dict) -> None:
         return
     with db.tx() as c:
         for k, h in pending.items():
+            if k.startswith("mv:"):
+                c.execute("UPDATE stock_moves SET sent=1 WHERE uid=?", (k[3:],))
+                continue
             c.execute("INSERT INTO cloud_sync_state(k,h) VALUES(?,?) "
                       "ON CONFLICT(k) DO UPDATE SET h=excluded.h", (k, h))
 
@@ -218,7 +262,7 @@ def _notify(c, kind, order_id, message, now):
 
 
 def _deduct_stock(c, order_id: int) -> None:
-    for ln in c.execute("SELECT l.*, m.kind, m.roll_width FROM order_lines l "
+    for ln in c.execute("SELECT l.*, m.kind, m.roll_width, m.name AS mname FROM order_lines l "
                         "JOIN materials m ON m.id=l.material_id WHERE order_id=?",
                         (order_id,)).fetchall():
         if ln["kind"] == "roll":
@@ -226,6 +270,27 @@ def _deduct_stock(c, order_id: int) -> None:
         else:
             used = ln["qty"]
         c.execute("UPDATE materials SET stock = stock - ? WHERE id=?", (used, ln["material_id"]))
+        c.execute("INSERT INTO stock_moves(uid,material,delta,kind,note,user_name,created_at,sent) "
+                  "VALUES(?,?,?,?,?,?,?,0)",
+                  (str(__import__("uuid").uuid4()), ln["mname"], -used, "consume", "Commande reçue en ligne",
+                   "Synchronisation", db.ts()))
+
+
+def apply_materials(remote: list) -> None:
+    """Supports, prix et stock : la base en ligne fait foi (aucun conflit entre ordinateurs)."""
+    if not remote:
+        return
+    with db.tx() as c:
+        for m in remote:
+            vals = (m["kind"], m.get("unit_label") or "", m["price"], m["roll_width"], m["stock"],
+                    _ts(m.get("updated_at")) or db.ts())
+            row = c.execute("SELECT id FROM materials WHERE name=?", (m["name"],)).fetchone()
+            if row:
+                c.execute("UPDATE materials SET kind=?, unit_label=?, price=?, roll_width=?, stock=?, "
+                          "configured=1, updated_at=? WHERE id=?", vals + (row["id"],))
+            else:
+                c.execute("INSERT INTO materials(name,kind,unit_label,price,roll_width,stock,configured,"
+                          "updated_at) VALUES(?,?,?,?,?,?,1,?)", (m["name"],) + vals)
 
 
 def apply_orders(remote: list) -> None:
@@ -348,32 +413,33 @@ def apply_clients_pull(res: dict) -> None:
         for co in res.get("client_orders") or []:
             created = _ts(co["created_at"])
             is_new = c.execute("SELECT 1 FROM cl_orders WHERE id=?", (co["id"],)).fetchone() is None
+            supports = ", ".join(sorted({f.get("support") or "" for f in co.get("files") or []} - {""}))
             c.execute("INSERT OR REPLACE INTO cl_orders(id,client_id,client_name,client_phone,support,"
                       "note,status,invoice_no,created_at,invoiced_at,invoiced_by) "
                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                      (co["id"], co["client_id"], co["client_name"], co["client_phone"], co["support"],
+                      (co["id"], co["client_id"], co["client_name"], co["client_phone"], supports,
                        co.get("note"), co["status"], co.get("invoice_no"), created,
                        _ts(co.get("invoiced_at")), co.get("invoiced_by")))
             for f in co.get("files") or []:
-                c.execute("INSERT OR IGNORE INTO cl_files(id,client_order_id,path,file_name,mime,"
-                          "size_bytes) VALUES(?,?,?,?,?,?)",
+                c.execute("INSERT OR REPLACE INTO cl_files(id,client_order_id,path,file_name,mime,"
+                          "size_bytes,support,qty) VALUES(?,?,?,?,?,?,?,?)",
                           (f["id"], co["id"], f["path"], f["file_name"], f.get("mime"),
-                           f.get("size_bytes") or 0))
+                           f.get("size_bytes") or 0, f.get("support"), f.get("qty") or 1))
             if is_new and co["status"] == "received" and created >= recent:
                 n = len(co.get("files") or [])
                 _notify_to(c, "staff", co["id"],
                            f"Nouvelle commande client reçue : {co['client_name']} "
-                           f"({n} fichier(s), {co['support']})", now)
+                           f"({n} fichier(s) — {supports})", now)
         names = {r["id"]: r["name"] for r in c.execute("SELECT id,name FROM cl_clients").fetchall()}
         for m in res.get("messages") or []:
             created = _ts(m["created_at"])
             cur = c.execute("INSERT OR IGNORE INTO cl_msgs(id,client_id,sender,staff_name,body,"
-                            "created_at,seen) VALUES(?,?,?,?,?,?,?)",
+                            "created_at,seen,staff_label) VALUES(?,?,?,?,?,?,?,?)",
                             (m["id"], m["client_id"], m["sender"], m.get("staff_name"), m["body"],
-                             created, 0 if m["sender"] == "client" else 1))
+                             created, 0 if m["sender"] == "client" else 1, m.get("staff_label")))
             if cur.rowcount and m["sender"] == "client" and created >= recent:
                 txt = m["body"] if len(m["body"]) <= 60 else m["body"][:57] + "…"
-                for role in ("admin", "secretary"):
+                for role in ("admin", "secretary", "production"):
                     _notify_to(c, role, None,
                                f"Message de {names.get(m['client_id'], 'un client')} : {txt}", now)
 
@@ -501,6 +567,22 @@ class Sync:
             return
         self.status = f"Synchronisation : {msg}"
 
+    def _setup_flag(self, creds: dict, res: dict) -> None:
+        """Configuration (supports, prix, codes) partagée : en ligne = référence."""
+        local = db.fetchone("SELECT value FROM settings WHERE key='setup_done'")
+        local_done = bool(local and local["value"] == "1")
+        if res.get("setup_done") and not local_done:
+            for k in ("setup_done", "stock_configured"):
+                db.execute("INSERT INTO settings(key,value) VALUES(?,'1') "
+                           "ON CONFLICT(key) DO UPDATE SET value='1'", (k,))
+        elif local_done and not res.get("setup_done") and creds["role"] == "admin":
+            _post("app_setup_complete", {"p_token": self.token})
+
+    def update_secret(self, secret: str) -> None:
+        with self._lock:
+            if self.creds:
+                self.creds["secret"] = secret
+
     def _cycle(self, creds: dict) -> None:
         if not self.token:
             self._login(creds)
@@ -508,6 +590,8 @@ class Sync:
         res = _post("app_sync", {"p_token": self.token, "p_since": self.since,
                                  "p_device": socket.gethostname(), "p_push": push or {}})
         _mark_sent(pending)
+        apply_materials(res.get("materials") or [])
+        self._setup_flag(creds, res)
         if creds["role"] == "admin":
             db.execute("INSERT INTO settings(key,value) VALUES('cloud_users_synced','1') "
                        "ON CONFLICT(key) DO UPDATE SET value='1'")

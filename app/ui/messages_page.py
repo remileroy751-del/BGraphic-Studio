@@ -14,7 +14,7 @@ class MessagesPage(ttk.Frame):
         self.current = None
         self._sig = None
         theme.page_header(self, "Messagerie",
-                          "Discussions avec les clients — supprimées automatiquement après 15 jours")
+                          "Discussions avec les clients — supprimées automatiquement après 14 jours")
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
 
@@ -101,7 +101,7 @@ class MessagesPage(ttk.Frame):
             self.txt.insert("end", " " + m["body"] + " \n", who)
             meta = services.fmt_local(m["created_at"], False)
             if who == "staff":
-                meta = f"{m['staff_name'] or 'Direction'} • {meta} ✓"
+                meta = f"{m['staff_label'] or m['staff_name'] or 'Direction'} • {meta} ✓"
             self.txt.insert("end", meta + "\n", "meta_s" if who == "staff" else "meta_c")
         self.txt.config(state="disabled")
         self.txt.see("end")
