@@ -576,7 +576,10 @@ class Sync:
                 db.execute("INSERT INTO settings(key,value) VALUES(?,'1') "
                            "ON CONFLICT(key) DO UPDATE SET value='1'", (k,))
         elif local_done and not res.get("setup_done") and creds["role"] == "admin":
-            _post("app_setup_complete", {"p_token": self.token})
+            try:
+                _post("app_setup_complete", {"p_token": self.token})
+            except CloudError:
+                pass                           # fonction absente côté serveur : sans gravité
 
     def update_secret(self, secret: str) -> None:
         with self._lock:
@@ -586,17 +589,23 @@ class Sync:
     def _cycle(self, creds: dict) -> None:
         if not self.token:
             self._login(creds)
-        push, pending = build_push(creds["role"])
-        res = _post("app_sync", {"p_token": self.token, "p_since": self.since,
-                                 "p_device": socket.gethostname(), "p_push": push or {}})
-        _mark_sent(pending)
-        apply_materials(res.get("materials") or [])
-        self._setup_flag(creds, res)
-        if creds["role"] == "admin":
-            db.execute("INSERT INTO settings(key,value) VALUES('cloud_users_synced','1') "
-                       "ON CONFLICT(key) DO UPDATE SET value='1'")
-        apply_pull(res, creds["role"])
-        self.since = res["server_time"]
+        main_error = None
+        try:                                   # données principales (factures, dépenses, matériaux…)
+            push, pending = build_push(creds["role"])
+            res = _post("app_sync", {"p_token": self.token, "p_since": self.since,
+                                     "p_device": socket.gethostname(), "p_push": push or {}})
+            _mark_sent(pending)
+            apply_materials(res.get("materials") or [])
+            self._setup_flag(creds, res)
+            if creds["role"] == "admin":
+                db.execute("INSERT INTO settings(key,value) VALUES('cloud_users_synced','1') "
+                           "ON CONFLICT(key) DO UPDATE SET value='1'")
+            apply_pull(res, creds["role"])
+            self.since = res["server_time"]
+        except CloudOffline:
+            raise
+        except Exception as e:                 # on continue : les commandes clients ne doivent pas attendre
+            main_error = e
         try:                                   # clients, commandes reçues, messagerie
             res2 = _post("app_sync_clients", {"p_token": self.token,
                                               "p_since": self.since_clients})
@@ -607,7 +616,10 @@ class Sync:
         except CloudError as e:
             if _code(str(e)) == "SESSION_CLOSED":
                 raise
-            # mise à jour SQL « clients » pas encore exécutée : on ignore
+            if main_error is None:
+                main_error = e
+        if main_error is not None:
+            raise main_error
         self.status = "En ligne"
 
 
